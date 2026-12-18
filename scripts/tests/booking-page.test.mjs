@@ -12,6 +12,7 @@ import {utilityMetadata} from '../../src/clinic/page-metadata.mjs';
 import {booking,bookingHead,bookingUnavailable,bookingDoctors,PANEL_STATES} from '../../src/site/pages/booking/booking.mjs';
 import {bindBooking,followPanelObject} from '../../src/site/pages/booking/booking.behaviour.mjs';
 import {bookingDetails} from '../../src/site/pages/booking-details/booking-details.mjs';
+import {factsKind} from '../../src/booking/booking-steps.mjs';
 import {bindBookingDetails} from '../../src/site/pages/booking-details/booking-details.behaviour.mjs';
 import {pages} from '../../src/site/runtime/registry.mjs';
 import {styleProblems,stripComments} from './support/css-rules.mjs';
@@ -180,16 +181,25 @@ test('the package\'s own stylesheets sit in the vendor layer, and their forced d
 });
 
 test('the two rows put away in the package\'s list of facts are still where the stylesheet finds them, and still say nothing new',()=>{
- // The rows have no names of their own, so the stylesheet hides the first ("Service") and the fourth ("Time zone") by their place.
+ // The rows have no names of their own, so the stylesheet hides "Service" and "Time zone" by their place in each kind of
+ // list, which the page marks: booking 2.0's ("3": the second and fifth rows) and a booking's made before the move ("2": the first and fourth).
  const source=read('appointment-system/browser/booking/receipt-fields.mjs');
- const list=source.slice(source.indexOf("h('dl',{className:'abs-receipt-facts'}"));
- const rows=[...list.matchAll(/fact\((?:r\.meeting_mode==='in_person'\?)?'([^']+)'/g)].map(match=>match[1]);
- assert.deepEqual(rows.slice(0,5),['Service','Doctor','Appointment','Time zone','Duration'],'the package changed the order of its facts: look at the hidden rows again');
- assert.match(list,/fact\('Service',r\.service_name\),isV2\(r\)\?fact\('Doctor',r\.resource_name\):null,/,'"Doctor" follows "Service" in the clinic\'s kind of receipt');
+ const format3=source.slice(source.indexOf('function Format3Facts'));
+ const rows3=[...format3.slice(0,format3.indexOf('return function ReceiptFacts')).matchAll(/fact\((?:r\.meeting_mode==='in_person'\?)?'([^']+)'/g)].map(match=>match[1]);
+ assert.deepEqual(rows3.slice(0,5),['Booking number','Service','With','Appointment','Time zone'],'the package changed the order of its facts: look at the hidden rows again');
+ assert.match(format3,/fact\('Booking number',r\.booking_number\),fact\('Service',r\.service_name\),fact\('With',r\.resource_name\),/,'"With" (the doctor) follows "Service"');
+ const older=source.slice(source.indexOf('return function ReceiptFacts'));
+ const rows2=[...older.matchAll(/fact\((?:r\.meeting_mode==='in_person'\?)?'([^']+)'/g)].map(match=>match[1]);
+ assert.deepEqual(rows2.slice(0,5),['Service','Doctor','Appointment','Time zone','Duration'],'the package changed the order of its facts: look at the hidden rows again');
+ assert.match(older,/fact\('Service',r\.service_name\),isV2\(r\)\?fact\('Doctor',r\.resource_name\):null,/,'"Doctor" follows "Service" in the clinic\'s kind of receipt');
+ // the page marks each list by its first row's name; the stylesheet hides the two rows of each kind
+ assert.equal(factsKind('Booking number'),'3');assert.equal(factsKind(' Booking number '),'3');assert.equal(factsKind('Service'),'2');assert.equal(factsKind(undefined),'2');
+ assert.match(read('src/booking/clinic-booking.jsx'),/list\.setAttribute\('data-facts', kind\)/);
  const css=read('src/booking/clinic-booking.css');
- assert.match(css,/\.clinic-booking \.abs-receipt-facts > div:nth-child\(1\), \.clinic-booking \.abs-receipt-facts > div:nth-child\(4\) \{ display: none; \}/);
+ assert.match(css,/\.clinic-booking \.abs-receipt-facts\[data-facts="3"\] > div:nth-child\(2\), \.clinic-booking \.abs-receipt-facts\[data-facts="3"\] > div:nth-child\(5\) \{ display: none; \}/);
+ assert.match(css,/\.clinic-booking \.abs-receipt-facts\[data-facts="2"\] > div:nth-child\(1\), \.clinic-booking \.abs-receipt-facts\[data-facts="2"\] > div:nth-child\(4\) \{ display: none; \}/);
  // "Service" repeats "Doctor" only while every service carries its doctor's name; "Time zone" says nothing only while every visit is in person
- const settings=JSON.parse(read('appointment-settings/business-settings.json'));
+ const settings=JSON.parse(read('scripts/tests/support/clinic-hours-before-move.json'));
  for(const service of settings.services.filter(item=>item.enabled))
   assert.equal(service.name,settings.resources.find(item=>item.id===service.resource_id).name,`${service.id}: a service with a name of its own must show its "Service" row again`);
  assert.equal(settings.meeting,'in_person');assert.equal(settings.display_duration,false,'a shown duration would move "Time zone" down a row');

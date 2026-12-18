@@ -174,7 +174,7 @@ test('captions, the address card and the review shelf words',()=>{
  assert.equal(shared.readMoreOf('Aditi Sen'),'of the review by Aditi Sen');assert.equal(shared.shelfPosition(3,8),'3 of 8');
 });
 
-test('the footer is complete: address, hours, phones, pages, registrations and the three controls',()=>{
+test('the footer is complete: address, hours, phones, pages, registrations and the two notices, with no motion control',()=>{
  const footer=shared.footer;
  assert.equal(footer.name,'R. K. Medical Centre');assert.equal(footer.address,address);assert.equal(footer.hoursLine,shared.hoursLine);
  assert.deepEqual(footer.pages.map(page=>[page.path,page.label]),[['/treatment','Treatments'],['/meet-doctor','Meet the doctors'],['/about-clinic','About the clinic'],['/contact','Contact']]);
@@ -183,7 +183,7 @@ test('the footer is complete: address, hours, phones, pages, registrations and t
  assert.deepEqual(footer.registrations.map(row=>row.line),[standins.registrationLine('sanjay'),standins.registrationLine('parul')]);
  assert.deepEqual(footer.registrations.map(row=>row.path),['/dr-sanjay-gupta','/dr-parul-gupta']);
  assert.equal(footer.detailsNotice,'How your details are used');assert.equal(footer.privacyChoices,'Change privacy choices');
- assert.deepEqual(footer.motion,{pause:'Pause motion',play:'Play motion'});
+ assert.equal('motion' in footer,false,'no words for a motion control: motion follows the device setting (rule 10.9)');
  assert.equal(shared.detailsNotice.paragraphs.length,3);
  assert.equal(shared.copyrightLine(2026),'© 2026 R. K. Medical Centre');
  assert.deepEqual(shared.addressLines,['18/469/1, Tedhi Pulia Ring Road','Sector 18, Indira Nagar','Lucknow, UP - 226016']);assert.equal(shared.addressLines.join(', '),shared.addressCard.address);assert.equal(shared.addressCard.addressLines,shared.addressLines);

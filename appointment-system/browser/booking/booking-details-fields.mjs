@@ -1,6 +1,7 @@
 import {createBookingDetails,bookingStateLabel} from './booking-details.mjs';
 import {createBookingDetailsPDF} from './booking-details-pdf.mjs';
 import {createReceiptFacts} from './receipt-fields.mjs';
+import {isFormat3Receipt} from './protocol.mjs';
 import {admissionAllowed} from '../product-state.mjs';
 import {appointmentLabel} from '../display-formatting.mjs';
 
@@ -46,7 +47,8 @@ export function createBookingDetailsFields(React,{browser,brand,loadPDF,contacts
      h(ReceiptFacts,{receipt:r,stale:state.stale||!enabled}),
      h('div',{className:'abs-receipt-actions'},
       h('button',{type:'button',disabled:!enabled||state.busy||file.busy,onClick:refresh},'Refresh details'),
-      r.appointment_state==='confirmed'?h('button',{type:'button',disabled:!enabled||state.busy||state.stale||file.busy,onClick:()=>void pdf.pdf()},file.busy?'Preparing PDF…':'Download appointment PDF'):null,
+      // A format 3 booking's receipt (her seller details and receipt number) is not drawn by this module's PDF.
+      r.appointment_state==='confirmed'&&!isFormat3Receipt(r)?h('button',{type:'button',disabled:!enabled||state.busy||state.stale||file.busy,onClick:()=>void pdf.pdf()},file.busy?'Preparing PDF…':'Download appointment PDF'):null,
       file.pdfURL?h(React.Fragment,null,h('a',{...linkProps,className:'abs-download'},'Download PDF'),
        h('a',{...linkProps,download:undefined,target:'_blank',rel:'noopener noreferrer',className:'abs-download'},'Open PDF')):null,
       h('button',{type:'button',className:'abs-lookup-back',onClick:controller.back},'Back to my bookings'),

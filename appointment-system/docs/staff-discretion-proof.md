@@ -1,6 +1,8 @@
 # Staff-discretion and payment-readiness review
 
-14 October 2026. This is isolated Project 001 candidate evidence, not a production release or a full release-suite result. No real patient, payment, provider message or production database was used.
+14 October 2026. This is isolated candidate evidence for one clinic installation, not a production release or a full release-suite result. No real patient, payment, provider message or production database was used.
+
+Settings format 3 (version 2.0) keeps both change modes with this meaning; what the staff functions answer there is in [format-3-staff-and-interests.md](format-3-staff-and-interests.md).
 
 ## Changes checked
 

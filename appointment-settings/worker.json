@@ -10,7 +10,7 @@
     "BOOKING_PROJECT_ID": "rk-medical-centre",
     "BOOKING_ENVIRONMENT": "production",
     "BOOKING_PUBLIC_ORIGIN": "https://www.rkmedicalcentre.com",
-    "BOOKING_RELEASE_DIGEST": "328f2cea3414b6d90f5ca2fe68b85f6d775c8cfa8a97f943f935068acd626f56"
+    "BOOKING_RELEASE_DIGEST": "8e7f8b96636ab9f7cb17a82c5d80d80f3ad6be21aa38b0c6140c1d867226fe80"
   },
   "triggers": {
     "crons": [

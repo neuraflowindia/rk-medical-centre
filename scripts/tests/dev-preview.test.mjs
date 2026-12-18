@@ -7,7 +7,9 @@ import {parseArguments,cleanPath,pageFile,readCookies,chooseStates,route,content
 // The stand-in answers are checked with the booking package's own readers, so they stay true to what the pages expect.
 import {checkedDisplay} from '../../appointment-system/browser/product-state.mjs';
 import {createEnquiryAPI} from '../../appointment-system/browser/enquiry/protocol.mjs';
-import {checkedPolicy,checkedAvailability,checkedCheckout,checkedReceipt,checkedReceiptFacts,checkedEmailCopy} from '../../appointment-system/browser/booking/protocol.mjs';
+import {format3Policy,checkedPolicy,checkedAvailability,checkedCheckout,checkedReceipt,checkedReceiptFacts} from '../../appointment-system/browser/booking/protocol.mjs';
+import {createLookup} from '../../appointment-system/browser/booking/format-3-lookup.mjs';
+import {createFormat3Clinic} from '../dev-preview-booking.mjs';
 
 const publicPaths=['/','/treatment','/about-clinic','/meet-doctor','/dr-sanjay-gupta','/dr-parul-gupta','/contact'];
 const manifest={version:1,installation_id:'test',public_paths:publicPaths,booking_paths:['/booking','/booking-details','/booking-help'],
@@ -187,25 +189,32 @@ test('the message form while closed, and the limit on remembered pretend message
  assert.equal(stubs.contact('open','status',{request_id:'m-50'}).status,200);
 });
 
-test('doctors, fee and starting times pass the booking screen\'s own checks',()=>{
+/** The policy answer as booking 2.0's page folds it (createBookingAPI): format 3's answer and the public read it carries. */
+const folded=reply=>{const {read,...answer}=JSON.parse(reply.body);return checkedPolicy(format3Policy(answer,read,{language:'en'}));};
+
+test('doctors, fee and starting times pass the booking screen\'s own checks (booking 2.0, settings format 3)',()=>{
  const clock=()=>Date.parse('2026-11-16T03:00:00Z'); // Monday 8:30 am in India
  const stubs=createStubs({settings,clock});
- const policy=checkedPolicy(JSON.parse(stubs.bookingPolicy().body));
- assert.equal(policy.policy.meeting,'in_person');assert.equal(policy.policy.display_duration,false);
+ const policy=folded(stubs.bookingPolicy());
+ assert.equal(policy.settings_version,3);assert.equal(policy.policy.version,3);
+ assert.equal(policy.policy.meeting,'in_person');assert.equal(policy.policy.display_duration,false);assert.equal(policy.policy.phone_code,false);
  assert.deepEqual(policy.policy.services.map(service=>service.id),['dr-sanjay-gupta','dr-parul-gupta']);
  assert.equal(policy.policy.services[0].pricing.amount_paise,80000);
- assert.deepEqual(policy.payment_availability.at_clinic,{available:true,reason:null});
- assert.deepEqual(policy.payment_availability.online,{available:false,reason:'temporarily_unavailable'});
+ assert.ok(policy.policy.services.every(service=>service.enabled&&service.payment==='direct'),'both doctors are booked, paid at the clinic');
+ assert.deepEqual(policy.payment_availability,{direct:{available:true,reason:null}},'pay at the clinic is the only way on offer');
  for(const [service,day] of [['dr-sanjay-gupta','2026-11-17'],['dr-parul-gupta','2026-11-22'],['dr-sanjay-gupta','2026-11-16']]){
   const reply=stubs.answer({method:'GET',path:'/api/availability',search:`?service_id=${service}&day=${day}&questions=1`,booking:'on',contact:'open'});
   const data=checkedAvailability(JSON.parse(reply.body),{service,day,questions:1,policy});
   assert.ok(data.slots.length>3,`${service} has starting times on ${day}`);
-  assert.equal(data.service.amount_paise,80000);
+  assert.equal(data.day,'open');assert.equal(data.service.amount_paise,80000);assert.equal(data.service.quote_version,policy.policy.services.find(row=>row.id===service).promise);
  }
  const today=JSON.parse(stubs.availability('?service_id=dr-sanjay-gupta&day=2026-11-16&questions=1').body);
- assert.ok(today.slots.every(slot=>Date.parse(slot.starts_at)>clock()+settings.notice_minutes*60000),'nothing sooner than the notice time');
- assert.equal(stubs.availability('?service_id=dr-nobody&day=2026-11-17&questions=1').status,409);
+ assert.ok(today.slots.every(slot=>Date.parse(slot.starts_at)>=clock()+settings.notice_minutes*60000),'nothing sooner than the notice time');
+ const beyond=JSON.parse(stubs.availability('?service_id=dr-sanjay-gupta&day=2027-01-30&questions=1').body);
+ assert.deepEqual([beyond.day,beyond.slots],['off',[]],'past the window of days, nothing is offered');
+ assert.equal(stubs.availability('?service_id=dr-nobody&day=2026-11-17&questions=1').status,422);
  assert.equal(stubs.availability('?service_id=dr-sanjay-gupta&day=17-11-2026&questions=1').status,422);
+ assert.equal(stubs.availability('?service_id=dr-sanjay-gupta&day=2026-02-31&questions=1').status,422);
  assert.equal(stubs.availability('?service_id=dr-sanjay-gupta&day=2026-11-17&questions=2').status,422);
  assert.equal(stubs.answer({method:'GET',path:'/api/booking-policy',search:'',booking:'on',contact:'open'}).status,200);
 });
@@ -307,62 +316,92 @@ test('--help prints the usage notes and starts nothing; otherwise the preview st
  await assert.rejects(main(['--dist',join(dist,'nothing-here')],()=>{}),/No built site/);
 });
 
-test('a pretend booking paid at the clinic: confirmed, kept, read again, emailed and found again',()=>{
+test('a pretend booking paid at the clinic: confirmed, kept, read again, made full and found again',async()=>{
  let time=Date.parse('2026-11-16T03:00:00Z'); // Monday 8:30 am in India
  const stubs=createStubs({settings,clock:()=>time});
  const post=(path,body,booking='on')=>stubs.answer({method:'POST',path,search:'',booking,contact:'open',body});
  const read=reply=>JSON.parse(reply.body);
- const times=()=>read(stubs.answer({method:'GET',path:'/api/availability',search:'?service_id=dr-sanjay-gupta&day=2026-11-18&questions=1',booking:'on',contact:'open'})).slots.map(slot=>slot.starts_at);
+ const policy=folded(stubs.bookingPolicy());
+ const day=(service='dr-sanjay-gupta',date='2026-11-18')=>checkedAvailability(read(stubs.answer({method:'GET',path:'/api/availability',
+  search:`?service_id=${service}&day=${date}&questions=1`,booking:'on',contact:'open'})),{service,day:date,questions:1,policy});
+ const times=()=>day().slots.map(slot=>slot.starts_at);
  assert.deepEqual(read(post('/api/checkout-context',{})),{ready:true});
- const [first,second]=times(),id='11111111-2222-4333-8444-555555555555';
+ const [first,second]=times(),id='11111111-2222-4333-8444-555555555555',promise=day().service.quote_version;
+ // the press as booking 2.0's page sends it (format-3.mjs, checkoutBody), with Cloudflare's answer
  const press={request_id:id,normalization_version:3,full_name:' Ravi  Kumar ',email:'ravi@example.com',phone:'+919812345678',service_id:'dr-sanjay-gupta',
-  quote_version:'x',starts_at:first,payment_method:'at_clinic',questions:1,notes:'',birth_date:null,birth_time:'',birth_place:''};
+  starts_at:first,questions:1,notes:'',promise,booking_for:'self',language:'en',turnstile_token:'XXXX.DUMMY.TOKEN.XXXX'};
  // each refusal can be reached by hand
- assert.deepEqual([post('/api/checkout',{...press,payment_method:'online'}).status,read(post('/api/checkout',{...press,payment_method:'online'})).code],[503,'payment_not_configured']);
- assert.equal(read(post('/api/checkout',{...press,full_name:'R'})).code,'invalid_details');assert.equal(read(post('/api/checkout',{...press,phone:' '})).code,'invalid_details');
+ assert.equal(read(post('/api/checkout',{...press,full_name:'R'})).code,'invalid_details');assert.equal(read(post('/api/checkout',{...press,phone:'98123'})).code,'invalid_details');
+ assert.equal(read(post('/api/checkout',{...press,turnstile_token:''})).code,'turnstile_required');
+ assert.equal(read(post('/api/checkout',{...press,promise:'0'.repeat(64)})).code,'promise_changed');
  assert.equal(read(post('/api/checkout',{...press,starts_at:'2026-11-18T00:00:00.000Z'})).code,'time_unavailable');assert.equal(read(post('/api/checkout',{...press,starts_at:'soon'})).code,'time_unavailable');
- assert.equal(read(post('/api/checkout',{...press,service_id:'nobody'})).code,'service_unavailable');assert.equal(post('/api/checkout',{...press,request_id:'short'}).status,422);
- assert.equal(post('/api/checkout',{...press,payment_method:'cheque'}).status,422);assert.equal(post('/api/checkout',undefined).status,422);
+ assert.equal(read(post('/api/checkout',{...press,service_id:'nobody'})).code,'invalid_request');assert.equal(post('/api/checkout',{...press,request_id:'short'}).status,422);
+ assert.equal(post('/api/checkout',undefined).status,422);
  const silent=post('/api/checkout',{...press,notes:'preview: no answer'});
  assert.deepEqual([silent.status,read(silent).code],[503,'temporarily_unavailable'],'the first press with that note gets no answer');
- // the same request sent again is confirmed
+ // the same request sent again is confirmed, paid at the clinic
  const done=read(post('/api/checkout',{...press,notes:'preview: no answer'})),receipt=checkedCheckout(done,id).receipt;
- assert.equal(done.checkout,null);assert.equal(receipt.appointment_state,'confirmed');assert.equal(receipt.payment_state,'due_at_clinic');assert.equal(receipt.amount_due_paise,80000);
- assert.equal(receipt.resource_name,'Dr. Sanjay Gupta');assert.equal(receipt.starts_at,first);assert.equal(receipt.acknowledgement_state,'pending');assert.equal(receipt.email_copy.has_booking_email,true);
- assert.deepEqual(read(post('/api/checkout',press)).receipt.request_id,id,'pressing again returns the same booking');
- // the time is now taken, here and in the day's list
- assert.equal(times().includes(first),false);assert.equal(times()[0],second);
+ assert.equal(done.checkout,null);assert.equal(receipt.appointment_state,'confirmed');assert.equal(receipt.payment_method,'direct');
+ assert.equal(receipt.payment_state,'due_to_provider');assert.equal(receipt.amount_due_paise,80000);assert.match(receipt.booking_number,/^[1-9][0-9]{7}$/);
+ assert.equal(receipt.resource_name,'Dr. Sanjay Gupta');assert.equal(receipt.starts_at,first);assert.equal(receipt.acknowledgement_state,'queued');
+ assert.equal(read(post('/api/checkout',press)).receipt.request_id,id,'pressing again returns the same booking');
+ // the time is now taken, here and in the day's list; the other doctor's same time stays free
+ assert.equal(times().includes(first),false);assert.equal(times()[0],second);assert.deepEqual(day().taken,[first]);
+ assert.ok(day('dr-parul-gupta').slots.some(slot=>slot.starts_at===first),'one doctor\'s booking does not take the other\'s time');
  assert.equal(read(post('/api/checkout',{...press,request_id:'22222222-2222-4333-8444-555555555555'})).code,'time_unavailable');
  // read again, later
  time+=60000;const again=checkedReceipt(read(post('/api/checkout/status',{request_id:id})),id);
- assert.equal(again.server_now,new Date(time).toISOString());assert.equal(post('/api/checkout/status',{request_id:'33333333-2222-4333-8444-555555555555'}).status,404);
- // an email copy: accepted, pending, then delivered
- const operation='44444444-2222-4333-8444-555555555555',copy=read(post('/api/checkout/email-details',{request_id:id,operation_id:operation,expected_revision:1}));
- checkedEmailCopy(copy.email_copy);
- assert.deepEqual([copy.code,copy.request_id,copy.operation_id,copy.booking_revision,copy.email_copy.state,copy.email_copy.remaining_requests,copy.email_copy.has_booking_email],['receipt_copy_accepted',id,operation,1,'pending',2,true]);
- assert.equal(checkedReceipt(read(post('/api/checkout/status',{request_id:id})),id).email_copy.state,'pending');
- const settled=checkedReceipt(read(post('/api/checkout/status',{request_id:id})),id).email_copy;
- assert.equal(checkedReceipt(read(post('/api/checkout/status',{request_id:id})),id).email_copy.state,'delivered');assert.equal(settled.state,'pending');
- assert.equal(post('/api/checkout/email-details',{request_id:id,operation_id:operation,expected_revision:2}).status,409);assert.equal(post('/api/checkout/email-details',{request_id:'x'}).status,404);
- // "Find your booking": the list, then one booking in full (the keys are exactly those the package's reader demands)
- const list=read(post('/api/booking/details',{full_name:'ravi kumar',phone:'+919812345678'}));
- assert.deepEqual(Object.keys(list).sort(),['items','kind','next_cursor','server_now','version']);assert.equal(list.items.length,1);
- assert.deepEqual(Object.keys(list.items[0]).sort(),['appointment_state','booking_revision','display_duration','ends_at','facts_version','request_id','resource_id','resource_name','service_name','starts_at','timezone']);
+ assert.equal(again.server_now,new Date(time).toISOString());assert.equal(post('/api/checkout/status',{request_id:'33333333-2222-4333-8444-555555555555'}).status,403);
+ // a day whose every time is booked here is "full"
+ const busy=createStubs({settings,clock:()=>time}),busyPolicy=folded(busy.bookingPolicy());
+ const busyDay=()=>checkedAvailability(read(busy.availability('?service_id=dr-parul-gupta&day=2026-11-22&questions=1')),{service:'dr-parul-gupta',day:'2026-11-22',questions:1,policy:busyPolicy});
+ for(const [index,slot] of busyDay().slots.entries())busy.checkout({...press,service_id:'dr-parul-gupta',promise:busyDay().service.quote_version,starts_at:slot.starts_at,
+  request_id:`bbbbbbbb-0000-4000-8000-${String(index).padStart(12,'0')}`});
+ assert.deepEqual([busyDay().day,busyDay().slots.length],['full',0]);assert.ok(busyDay().taken.length>3);
+ // "My booking" by name and number, read with booking 2.0's own reader
+ const lookup=createLookup({fetcher:async(url,init)=>{const reply=post(new URL(url,'http://preview.invalid').pathname,JSON.parse(init.body));
+  return new Response(reply.body,{status:reply.status,headers:reply.headers});}});
+ const list=await lookup.list({full_name:'ravi kumar',phone:'+919812345678'});
+ assert.equal(list.items.length,1);assert.equal(list.items[0].booking_number,receipt.booking_number);
  const detail=read(post('/api/booking/details',{full_name:'Ravi Kumar',phone:'+919812345678',request_id:id}));
- assert.equal(Object.keys(detail.receipt).length,29);assert.equal('next_actions' in detail.receipt||'email_copy' in detail.receipt,false);assert.deepEqual(detail.capabilities,{refresh:true,download_pdf:true});
+ assert.equal('next_actions' in detail.receipt,false);assert.deepEqual(detail.capabilities,{refresh:true,download_pdf:true});
  assert.equal(checkedReceiptFacts(detail.receipt,id).request_id,id);
- assert.deepEqual(read(post('/api/booking/details',{full_name:'Nobody Here',phone:'+919800000000'})).items,[]);
- assert.equal(read(post('/api/booking/details',{full_name:'Someone Else',phone:'+919812345678',request_id:id})).code,'booking_not_found');assert.equal(post('/api/booking/details',{full_name:'x'}).status,422);
+ assert.equal((await lookup.detail({full_name:'Ravi Kumar',phone:'+919812345678'},id)).booking.resource_name,'Dr. Sanjay Gupta');
+ assert.deepEqual((await lookup.list({full_name:'Nobody Here',phone:'+919800000000'})).items,[]);
+ assert.equal((await lookup.detail({full_name:'Someone Else',phone:'+919812345678'},id)).booking,null);
+ assert.equal(post('/api/booking/details',{full_name:'x'}).status,422);
  // the two ready-made bookings
- const seeded=read(post('/api/booking/details',{full_name:'Asha Verma',phone:'+919876543210'})).items;
+ const seeded=(await lookup.list({full_name:'Asha Verma',phone:'+919876543210'})).items;
  assert.deepEqual(seeded.map(item=>[item.appointment_state,item.resource_name,item.starts_at]),[['confirmed','Dr. Sanjay Gupta','2026-11-17T04:50:00.000Z'],['cancelled','Dr. Parul Gupta','2026-11-09T04:50:00.000Z']]);
  const cancelled=read(post('/api/booking/details',{full_name:'Asha Verma',phone:'+919876543210',request_id:seeded[1].request_id}));
  assert.equal(cancelled.receipt.amount_due_paise,0);assert.equal(cancelled.capabilities.download_pdf,false);checkedReceiptFacts(cancelled.receipt,seeded[1].request_id);
  // only 50 are kept, and the ready-made two stay
- for(let index=0;index<52;index++)post('/api/checkout',{...press,request_id:`aaaaaaaa-0000-4000-8000-${String(index).padStart(12,'0')}`,starts_at:second,service_id:index%2?'dr-parul-gupta':'dr-sanjay-gupta',phone:'+9198000'+String(index).padStart(5,'0')});
- assert.equal(read(post('/api/booking/details',{full_name:'Asha Verma',phone:'+919876543210'})).items.length,2);
- // while booking is off, or without settings, nothing of this answers
+ const free=[...day('dr-sanjay-gupta','2026-11-19').slots,...day('dr-sanjay-gupta','2026-11-20').slots,...day('dr-sanjay-gupta','2026-11-21').slots,...day('dr-sanjay-gupta','2026-11-23').slots];
+ assert.ok(free.length>=52,'enough free times to book 52');
+ for(let index=0;index<52;index++)assert.equal(post('/api/checkout',{...press,request_id:`aaaaaaaa-0000-4000-8000-${String(index).padStart(12,'0')}`,starts_at:free[index].starts_at,
+  phone:'+9198000'+String(index).padStart(5,'0')}).status,200);
+ assert.equal(stubs.engine.bookings.size,50);
+ assert.equal((await lookup.list({full_name:'Asha Verma',phone:'+919876543210'})).items.length,2);
+ // without settings nothing of this answers; a booking address the preview does not simulate is "unavailable"
  const bare=createStubs({});
- for(const path of ['/api/checkout-context','/api/checkout','/api/booking/details'])assert.equal(bare.answer({method:'POST',path,search:'',booking:'on',contact:'open',body:{...press,full_name:'A B',phone:'1'}}).status,503);
+ for(const path of ['/api/checkout-context','/api/checkout','/api/checkout/status','/api/booking/details'])assert.equal(bare.answer({method:'POST',path,search:'',booking:'on',contact:'open',body:{...press,full_name:'A B',phone:'1'}}).status,503);
  assert.equal(stubs.answer({method:'GET',path:'/api/checkout',search:'',booking:'on',contact:'open'}).status,503);
+ assert.equal(post('/api/checkout/email-details',{request_id:id}).status,503,'format 3 receipts carry no email copy');
+});
+
+test('the engine stand-in: hours set by hand, leave and closures, and an address it does not know',()=>{
+ const NOW=Date.parse('2026-11-16T03:00:00Z'); // Monday 8:30 am in India
+ const engine=createFormat3Clinic({settings,now:()=>NOW,hours:{'dr-sanjay-gupta':[{weekday:1,start:'10:00',end:'11:00'}]},
+  away:{'dr-parul-gupta':[{starts_at:'2026-11-17T18:30:00Z',ends_at:'2026-11-18T18:30:00Z'}]},
+  closed:[{starts_at:'2026-11-19T18:30:00Z',ends_at:'2026-11-20T18:30:00Z',names:{en:'Holiday'}}]});
+ const day=(service,date)=>engine.answer({path:'/api/availability',search:`?service_id=${service}&day=${date}&questions=1`}).body;
+ // Tuesday 10:00 to 11:00 in 20-minute visits on the settings' 20-minute step: 10:00, 10:20 and 10:40 (the last ends at 11:00)
+ assert.equal(settings.slot_step_minutes,20);
+ assert.deepEqual(day('dr-sanjay-gupta','2026-11-17').slots.map(slot=>slot.starts_at),['2026-11-17T04:30:00.000Z','2026-11-17T04:50:00.000Z','2026-11-17T05:10:00.000Z']);
+ assert.equal(day('dr-sanjay-gupta','2026-11-18').day,'off','no hours on Wednesday');
+ assert.equal(day('dr-parul-gupta','2026-11-18').day,'off','on leave');
+ assert.equal(day('dr-parul-gupta','2026-11-20').day,'off','the clinic is closed');
+ assert.equal(day('dr-parul-gupta','2026-11-21').day,'open');
+ assert.ok(engine.read.site.closed&&engine.read.providers[1].away,'leave and closures are in the public read');
+ assert.deepEqual(engine.answer({method:'DELETE',path:'/api/checkout'}),{status:404,body:{code:'not_found'}});
 });

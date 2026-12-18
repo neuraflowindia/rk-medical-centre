@@ -7,7 +7,7 @@
  * floats (`data-ambient="float"`). The panel is drawn after the page, and drawn again whenever its
  * state changes, so the motion module (which looks at a page once, when it is shown) is handed the
  * page again each time a new object appears. The module alone decides whether it moves: not while
- * motion is paused or the device asks for less, and never more loops than a view may hold.
+ * the device asks for less, off screen or on a hidden tab, and never more loops than a view may hold.
  *   place    where the panel is drawn (`#clinic-booking-root`)
  *   page     what the motion module watches (the whole app)
  *   motion   the runtime's motion service

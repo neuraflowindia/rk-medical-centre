@@ -2,11 +2,25 @@
 
 The optional calendar copy is part of the clinic release candidate, not the neutral online-consultation package. Migration 040 is additive. The package, database and worker contract numbers stay 1. Migrations 001–039 remain byte-for-byte unchanged. A complete sealed release must be installed; individual file copying into a live client is unsupported.
 
+Under settings format 3 (version 2.0) the same map also works, since migration 046: each key is an astrologer's provider id (any status, any meeting kind), and her Google Meet is made on her own declared calendar, never the owner's. That contract is in [format-3-meet.md](format-3-meet.md); the staff side per astrologer is in [format-3-staff-and-interests.md](format-3-staff-and-interests.md). The rules below describe version 2's in-person copies; the identity, consent and set-up rules apply to both.
+
+**Format 3 visits (G1b, chunk 02; 065).** A format 3 service may offer `in_person` beside other kinds (its `meetings`,
+[format-3-booking.md](format-3-booking.md), "Meeting kinds per service"). A visit booked with a provider the map names
+queues this same private copy (booking reference and times only; no visitor details, no Meet, no attendee) through the
+040 triggers, and completes it through the same private-copy branch, in neutral words for any kind of business: "<label> ·
+Appointment <booking number>" and "Details stay in the private appointment record." (`in_person_calendar.py`; version 2's
+clinic words are unchanged); a call or a Meet of the same provider queues none
+(a Meet keeps using her calendar through `provider_calendar_resource`). Without a map entry nothing is queued and
+booking is unaffected. The map never names the legacy provider `default` (its calendar is the website's own, G7), and an
+entry added by the owner's set-up step names an active or draft provider of the saved document (entries already saved
+stay while she is listed, so archiving her never needs the map changed). Both layers: `resource_calendar_map_valid` and
+`configure_resource_calendars` (065), `settings.Installation.parse`.
+
 ## Identity, privacy and authority
 
 Installation `resource_calendars` maps an existing version 2 in-person resource ID to the exact already approved `resource_notifications` email for that resource. Owners must be different for different calendars. A map cannot remove or change an existing owner: outstanding snapshots and cleanup jobs must retain their original destination. A future owner change requires a separately planned migration, not editing a business setting.
 
-Each resource uses the existing encrypted Google resource connection named `calendar_<resource-id>` and a calendar-only grant role `doctor-<resource-id>`. Request only OpenID, email and `calendar.events.owned`. Client and agency sign-in principals remain unchanged. A doctor grant never supplies staff or company sign-in, Drive access or another doctor's calendar. Existing staff logins cannot refresh doctor resource grants. Company controls can initiate normal consent while booking is OFF, the exact account owner approves at Google, and the original company session explicitly finishes installation. Unsupported delegated owner-repair links remain closed for doctor roles; they are not treated as proof of an existing paid video obligation.
+Each resource uses the existing encrypted Google resource connection named `calendar_<resource-id>` and a calendar-only grant role `doctor-<resource-id>`. Request only OpenID, email and `calendar.events.owned`. Client and agency sign-in principals remain unchanged. A doctor grant never supplies staff or company sign-in, Drive access or another doctor's calendar. Existing staff logins cannot refresh doctor resource grants. The owner's company session (with a fresh password) starts a normal consent, with booking on or off (`start_resource_consent` does not look at the booking state, so a reconnection happens while booking is on); the exact account owner approves at Google in the same browser, and the original company session explicitly finishes installation. Only adding a calendar to the map needs booking closed (below). Unsupported delegated owner-repair links remain closed for doctor roles; they are not treated as proof of an existing paid video obligation.
 
 The booking database remains authoritative for capacity and appointments. Remote events are private copies on the declared owner's primary calendar. The event contains a booking reference, internal start/end and installation/booking/revision/resource identity. No patient name, email, phone, medical notes, attendee, invitation or conference/Meet field is sent. The exact internal end time does not appear in patient copy. Ordinary clinic acknowledgment emails still use the separate approved notification path.
 

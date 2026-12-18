@@ -1,4 +1,6 @@
-/** Additive v2 public facts. V1 callers keep their existing contract. */
+/** Receipt facts shared by bookings made before the move (versions 1 and 2, RD-69) and format 3 (`facts_version` 2), and
+ * the policy's payment readiness. Since 073 only format 3 policies are booked (protocol.mjs), so the version 1/2 policy
+ * checks that lived here were removed (rule 8.5). */
 const object=value=>value && typeof value==='object' && !Array.isArray(value);
 const text=(value,max)=>typeof value==='string' && value.trim().length>0 && value.length<=max && !/[\u0000-\u001f\u007f]/.test(value);
 export const resourceId=value=>typeof value==='string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
@@ -8,26 +10,7 @@ export function validLocation(value){
  if(!object(value) || Object.keys(value).sort().join(',')!=='address,maps_url,name' || !text(value.name,150) || !text(value.address,500) || !text(value.maps_url,2048))return false;
  try{const url=new URL(value.maps_url);return url.protocol==='https:' && !url.username && !url.password && (!url.port||url.port==='443');}catch{return false;}
 }
-export const sameLocation=(a,b)=>a===null&&b===null||validLocation(a)&&validLocation(b)&&['name','address','maps_url'].every(k=>a[k]===b[k]);
-export const paymentMethods=p=>p?.version===2?p.payment_methods:['online'];
-export const paymentAvailable=(data,method)=>data?.policy?.version===1?method==='online':data?.payment_availability?.[method]?.available===true;
-export function validPaymentAvailability(data){
- const map=data.payment_availability,methods=data.policy.payment_methods;
- return object(map)&&Object.keys(map).sort().join(',')===[...methods].sort().join(',')&&methods.every(method=>{
-  const value=map[method];return object(value)&&Object.keys(value).sort().join(',')==='available,reason'
-   &&typeof value.available==='boolean'&&value.reason===(value.available?null:'temporarily_unavailable');
- });
-}
-export function validV2Policy(p){
- if(Object.hasOwn(p,'appointment_changes')&&!['legacy_notice','staff_discretion'].includes(p.appointment_changes))return false;
- if(!Array.isArray(p.resources) || !p.resources.length || p.resources.length>100 || new Set(p.resources.map(r=>r?.id)).size!==p.resources.length
-  || !p.resources.every(r=>object(r)&&resourceId(r.id)&&text(r.name,150)&&Array.isArray(r.weekly_windows))
-  || !Array.isArray(p.payment_methods)||!p.payment_methods.length||p.payment_methods.length>2||new Set(p.payment_methods).size!==p.payment_methods.length
-  || !p.payment_methods.every(m=>['online','at_clinic'].includes(m))||typeof p.display_duration!=='boolean'
-  || !(p.location===null||validLocation(p.location)) || (p.meeting==='in_person'&&!validLocation(p.location))
-  || (p.payment_methods.includes('at_clinic')&&p.meeting!=='in_person'))return false;
- return p.services.every(s=>p.resources.some(r=>r.id===s.resource_id));
-}
+export const paymentAvailable=(data,method)=>data?.payment_availability?.[method]?.available===true;
 export function validV2Facts(r){
  if(!isV2(r))return !v2FactKeys.some(k=>Object.hasOwn(r,k));
  if(!['google_meet','internal','in_person'].includes(r.meeting_mode)||!v2FactKeys.every(k=>Object.hasOwn(r,k)) || !resourceId(r.resource_id)||!text(r.resource_name,150)

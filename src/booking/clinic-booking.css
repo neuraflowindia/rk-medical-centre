@@ -219,7 +219,13 @@
   .payment-choice.payment-unavailable .payment-choice__card { grid-template-columns: minmax(0, 1fr); }
   .payment-choice.payment-unavailable .payment-choice__card { min-height: 40px; padding-block: var(--space-2); }
   .payment-choice.payment-unavailable .payment-choice__words { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+  /* one way to pay: the same card, shown as the fact it is (nothing to press) */
+  .payment-choice--only { cursor: default; }
   .booking-pay-note { margin-top: calc(-1 * var(--space-2)); color: var(--ink-body); font: var(--type-notes); }
+  /* Cloudflare's check: usually nothing shows; its box, when it asks for a press, sits above the last press */
+  .booking-guard { scroll-margin-block: var(--space-6); }
+  .booking-guard__box:not(:empty) { margin-top: var(--space-3); }
+  .booking-guard.is-asked .booking-guard__box { border-radius: var(--radius-row); box-shadow: var(--ring), var(--halo-wide); }
   /* phones keep the last step short: that a visit can be changed by phone is said on the next screen, with the number */
   .booking-pay-note--later { display: none; }
 
@@ -235,7 +241,7 @@
   .booking-ack input:checked + .booking-ack__box { color: var(--on-action); background: var(--action); box-shadow: var(--elev-pressed); }
   .booking-ack input:focus-visible + .booking-ack__box { outline: 2px solid var(--focus); outline-offset: 3px; }
   .booking-ack input:disabled { cursor: default; }
-  /* it waits for the payment option: flat, and a press on it points to the payment options */
+  /* it waits while the engine re-reads the options or the times: flat, and a press on it says so */
   .booking-ack.is-waiting .booking-ack__box, .booking-ack input:disabled + .booking-ack__box { background: var(--flat-fill); box-shadow: var(--ring-faint); }
   .booking-ack.is-waiting .booking-ack__words, .booking-ack input:disabled ~ .booking-ack__words { color: var(--ink-muted); }
   .booking-ack input:disabled:checked + .booking-ack__box { color: var(--on-action); background: var(--action); box-shadow: var(--elev-pressed); }
@@ -288,14 +294,14 @@
   .booking-panel--busy .booking-panel__text { max-width: 26em; }
   .booking-panel__visit { display: inline-flex; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-row); color: var(--ink); text-align: left; background: var(--surface); box-shadow: var(--ring-action-faint); font: var(--type-label); }
   .booking-panel__visit .icon { flex: none; width: 20px; height: 20px; color: var(--action); }
-  /* the activity mark: three dots that breathe in turn; still while motion is paused */
+  /* the activity mark: three dots that breathe in turn, only while on screen; still when the device asks for less */
   .booking-pulse { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); width: 72px; height: 44px; margin-bottom: var(--space-1); border-radius: var(--radius-pill); background: var(--chosen); box-shadow: var(--ring-action-faint); }
   .booking-pulse i { width: 9px; height: 9px; border-radius: var(--radius-round); background: var(--action); }
   .booking-pulse i:nth-child(2) { opacity: .62; }
   .booking-pulse i:nth-child(3) { opacity: .32; }
-  html[data-motion="on"] .booking-pulse i { opacity: 1; animation: booking-breathe calc(var(--loop-dot) / 2) var(--ease-drift) infinite both; }
-  html[data-motion="on"] .booking-pulse i:nth-child(2) { animation-delay: calc(var(--stagger) * 2); }
-  html[data-motion="on"] .booking-pulse i:nth-child(3) { animation-delay: calc(var(--stagger) * 4); }
+  html[data-motion="on"] .booking-pulse[data-running] i { opacity: 1; animation: booking-breathe calc(var(--loop-dot) / 2) var(--ease-drift) infinite both; }
+  html[data-motion="on"] .booking-pulse[data-running] i:nth-child(2) { animation-delay: calc(var(--stagger) * 2); }
+  html[data-motion="on"] .booking-pulse[data-running] i:nth-child(3) { animation-delay: calc(var(--stagger) * 4); }
   @keyframes booking-breathe { 0%, 70%, 100% { opacity: .28; transform: none; } 35% { opacity: 1; transform: translateY(-3px); } }
 
   .booking-receipt { display: grid; gap: var(--space-4); max-width: 600px; margin-inline: auto; }
@@ -360,13 +366,16 @@
   .clinic-booking .abs-receipt-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 var(--space-4); border-radius: var(--radius-row); background: var(--surface-low); box-shadow: var(--ring-faint); }
   .clinic-booking .abs-receipt-facts > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: var(--space-3) 0; border-top: 1px solid var(--line); }
   .clinic-booking .abs-receipt-facts > div:first-child { border-top: 0; }
-  /* Two rows of the package's list say nothing new at this clinic and are put away: the first,
-     "Service" (each service carries its doctor's name, and "Doctor" follows), and the fourth,
-     "Time zone" (every visit is in person, in Lucknow). The rows have no names of their own, so they
-     are found by their place; a test fails if the package ever changes that order, or if a service
-     gets a name of its own. */
-  .clinic-booking .abs-receipt-facts > div:nth-child(1), .clinic-booking .abs-receipt-facts > div:nth-child(4) { display: none; }
-  .clinic-booking .abs-receipt-facts > div:nth-child(2) { border-top: 0; }
+  /* Two rows of the package's list say nothing new at this clinic and are put away: "Service" (each
+     service carries its doctor's name, and the doctor's row follows) and "Time zone" (every visit is
+     in person, in Lucknow). The rows have no names of their own, so they are found by their place in
+     each kind of list, which the page marks (data-facts): "3", a booking made under booking 2.0
+     (Booking number, Service, With, Appointment, Time zone, …), and "2", one made before the move
+     (Service, Doctor, Appointment, Time zone, …). A test fails if the package ever changes that
+     order, or if a service gets a name of its own. */
+  .clinic-booking .abs-receipt-facts[data-facts="3"] > div:nth-child(2), .clinic-booking .abs-receipt-facts[data-facts="3"] > div:nth-child(5) { display: none; }
+  .clinic-booking .abs-receipt-facts[data-facts="2"] > div:nth-child(1), .clinic-booking .abs-receipt-facts[data-facts="2"] > div:nth-child(4) { display: none; }
+  .clinic-booking .abs-receipt-facts[data-facts="2"] > div:nth-child(2) { border-top: 0; }
   .clinic-booking .abs-receipt-facts dt { margin: 0; color: var(--ink-muted); font: var(--type-meta); }
   .clinic-booking .abs-receipt-facts dd { margin: 0; color: var(--ink); font: var(--type-label); font-weight: 500; font-variant-numeric: tabular-nums lining-nums; overflow-wrap: anywhere; }
   .clinic-booking .abs-receipt-facts a { display: inline-flex; align-items: center; min-height: var(--tap); margin-bottom: calc(-1 * var(--space-3)); color: var(--action); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-action); text-underline-offset: 3px; }
@@ -505,7 +514,7 @@
     .rk-date .abs-calendar-cell:hover:not([data-disabled]):not([data-selected]) { background: var(--chosen-soft); box-shadow: var(--ring-action-faint); }
   }
 
-  /* ===================== motion paused, or the device asks for less: nothing glides ===================== */
+  /* ===================== the device asks for less: nothing glides ===================== */
   html[data-motion="paused"] .clinic-booking :is(.doctor-choice__card, .day-tile, .time-pill__face, .payment-choice__card, .booking-record__toggle .icon, .abs-receipt button, .abs-download, .abs-lookup-list button) { transition: none; }
   @media (prefers-reduced-motion: reduce) {
     html:not([data-motion="on"]) .clinic-booking :is(.doctor-choice__card, .day-tile, .time-pill__face, .payment-choice__card, .booking-record__toggle .icon, .abs-receipt button, .abs-download, .abs-lookup-list button) { transition: none; }

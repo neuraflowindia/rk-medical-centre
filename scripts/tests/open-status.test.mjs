@@ -23,7 +23,7 @@ test('session data matches the published appointment times exactly',()=>{
  assert.equal(sessionsFor(0),consultationSessions.sunday);assert.equal(sessionsFor(3),consultationSessions.weekday);
 });
 test('session data matches both doctors in the booking engine settings',()=>{
- const settings=JSON.parse(readFileSync(new URL('../../appointment-settings/business-settings.json',import.meta.url)));
+ const settings=JSON.parse(readFileSync(new URL('./support/clinic-hours-before-move.json',import.meta.url)));
  const minutes=t=>{const [h,m]=t.split(':').map(Number);return h*60+m;};
  assert.equal(settings.resources.length,2);
  for(const resource of settings.resources){

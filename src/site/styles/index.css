@@ -1,6 +1,6 @@
 /* The one stylesheet of the public pages. The layer order comes first and is declared once:
    later layers win, so a page may place a shared part without a specificity fight, and
-   `state` (hidden, booking state, paused motion) always has the last word. */
+   `state` (hidden, booking state, still motion) always has the last word. */
 @layer reset, tokens, vendor, base, components, pages, motion, state;
 
 @import "./tokens.css";

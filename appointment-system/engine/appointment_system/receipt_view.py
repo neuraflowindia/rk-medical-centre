@@ -6,7 +6,7 @@ from uuid import UUID
 
 from .access import authorize_receipt
 from .payment_policy import Appointment, CheckoutEvidence, Order, Payment, Resolution, customer_actions
-from .appointment_facts import appointment_facts
+from .appointment_facts import PAID_OUTSIDE, appointment_facts, booking_facts
 
 
 def timestamp(value):
@@ -55,7 +55,8 @@ def receipt_facts(snapshot, request_id):
     visit = appointment_facts(row)
     state = Appointment(row['state'])
     deadline = timestamp(row['hold_expires_at'])
-    if deadline is None and visit.get('payment_method') != 'at_clinic':
+    # Paid outside the website (at the clinic, or to her directly): confirmed at once, never held.
+    if deadline is None and visit.get('payment_method') not in PAID_OUTSIDE:
         raise ValueError('Missing payment reservation deadline.')
     if state == Appointment.HELD and deadline <= now:
         state = Appointment.EXPIRED
@@ -93,9 +94,14 @@ def receipt_facts(snapshot, request_id):
             raise ValueError('Invalid saved booking revision.')
         result['booking_revision']=row['booking_revision']
     if 'meeting_mode' in row:
-        if row['meeting_mode'] not in ('google_meet','internal','in_person'):raise ValueError('Invalid saved meeting mode.')
+        # Chunk 02 (G1, 065): a format 3 service may be a phone call.
+        if row['meeting_mode'] not in ('google_meet','internal','in_person','phone'):raise ValueError('Invalid saved meeting mode.')
         result['meeting_mode']=row['meeting_mode']
     result.update(visit)
+    # Format 3 (session 3.4, plan 4.16): the booking number, the receipt number and her seller details; and
+    # (056, plan session-2-3 §4.2) the service, the payment's acceptance time and reference, the cancellation
+    # time, all four or none, checked by appointment_facts.panel_facts (instants in ISO form).
+    result.update(booking_facts(row))
     return result
 
 

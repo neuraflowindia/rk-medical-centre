@@ -1,5 +1,5 @@
 // The footer: deep ground, complete and compact. The clinic, both doctors with their numbers and
-// registration lines, every page, "How your details are used", and the "Pause motion" control.
+// registration lines, every page, and "How your details are used".
 import {doctors} from '../../../clinic/model.mjs';
 import {bookingPaths,bookingEntry as entryWords,copyrightLine,footer,privacyChoices,weekHours} from '../../../clinic/page-content/shared.mjs';
 import {attrs,text} from '../../lib/html.mjs';
@@ -33,6 +33,5 @@ export function siteFooter(ctx,{privacy=privacyChoices.offered}={}){
   +(privacy?`<li class="site-footer__item--wide" data-needs-script><button class="site-footer__link" type="button" aria-haspopup="dialog" data-privacy>${text(footer.privacyChoices)}</button></li>`:'')
   +`</ul></nav></div>`
   +`<div class="wrap site-footer__base"><p>${text(copyrightLine(ctx.now.getFullYear()))}</p>`
-  +`<button class="site-footer__motion" type="button" aria-pressed="false" data-motion-toggle data-needs-script>${icon('pause')}<span data-motion-label>${text(footer.motion.pause)}</span></button>`
   +`</div></footer>`;
 }

@@ -19,16 +19,14 @@
 //                         objects in one view different beats with style="--float-phase:-2s"
 //                minor    a small pulse (the open dot)
 //              When more want to run than a view allows, a light outranks a float, a float a pulse.
-//  Preference  "Pause motion" in the footer. The choice is kept on the device under `rk-motion`.
-//              The device's reduced-motion setting counts as paused until the visitor chooses to play.
+//  Stillness   Motion follows the device's own reduced-motion setting, and nothing else: with it,
+//              html[data-motion="paused"] and every part is simply in place. While the tab is
+//              hidden, html[data-tab-hidden] is set and every running animation holds still.
 //
 // The script only ever writes one number per part (`--p`, 0 to 1), or a counting number's digits;
 // motion.css turns `--p` into movement, and only under html[data-motion="on"]. A page without
 // scripts is simply still.
 
-import {safeStorage} from '../lib/storage.mjs';
-
-export const MOTION_KEY='rk-motion';
 /** A part starts when its top crosses this share of the screen height … */
 export const ENTER_START=.85;
 /** … and is at rest when its top reaches this share. */
@@ -62,20 +60,8 @@ export function countTarget(element){
  return /^\d{1,6}$/.test(words)?Number(words):null;
 }
 
-/** The stored choice: 'paused', 'on', or null when the visitor has not chosen (or storage is closed). */
-export function readPreference(storage){
- try{const value=storage?.getItem(MOTION_KEY);return value==='paused'||value==='on'?value:null;}catch{return null;}
-}
-/** Keep the choice on this device. Returns false when the browser could not keep it. */
-export function writePreference(storage,value){
- if(value!=='paused'&&value!=='on')throw new RangeError('Motion is "on" or "paused"');
- try{return storage.setItem(MOTION_KEY,value)!==false;}catch{return false;}
-}
-/** The motion state from the stored choice and the device setting: a choice always wins. */
-export function motionState(stored,reduced){
- if(stored==='paused'||stored==='on')return stored;
- return reduced?'paused':'on';
-}
+/** The motion state from the device's reduced-motion setting: 'paused' when it asks for less, else 'on'. */
+export function motionState(reduced){return reduced?'paused':'on';}
 const clamp=(value,low,high)=>Math.max(low,Math.min(high,value));
 /** A soft landing: fast at first, slower at the end. */
 export function soften(t){return 1-Math.pow(1-clamp(t,0,1),1.6);}
@@ -111,10 +97,6 @@ export function chooseRunning(visible,limit){
 }
 /** The loop limit for a window width. */
 export function loopLimit(width){return width<WIDE_FROM?LOOP_LIMIT.phone:LOOP_LIMIT.wide;}
-/** The words and icon of the footer control for a state. */
-export function toggleFace(state,words){
- return state==='paused'?{label:words.play,icon:'play',pressed:true}:{label:words.pause,icon:'pause',pressed:false};
-}
 /** A part's distance from the top of the page, unaffected by its own movement. */
 export function pageTop(element){
  // A part laid out as "contents" has no box of its own: measure its first child instead.
@@ -125,15 +107,13 @@ export function pageTop(element){
 
 /**
  * Start motion for the page. Everything from the browser can be replaced in tests.
- * Returns the service the parts use: state(), allowed(), set(), toggle(), subscribe(), observe().
- * The stored choice is read through `safeStorage`, so a browser that refuses storage cannot stop
- * the site: the choice then holds while the page stays open.
+ * Returns the service the parts use: state(), allowed(), observe(), remeasure().
  */
-export function createMotion({documentObject=document,windowObject=window,storage=safeStorage(()=>windowObject.localStorage),
+export function createMotion({documentObject=document,windowObject=window,
  Observer=windowObject.IntersectionObserver,reducedQuery=windowObject.matchMedia?.('(prefers-reduced-motion: reduce)'),
  frame=callback=>windowObject.requestAnimationFrame(callback)}={}){
- const root=documentObject.documentElement,listeners=new Set();
- let state=motionState(readPreference(storage),!!reducedQuery?.matches);
+ const root=documentObject.documentElement;
+ let state=motionState(!!reducedQuery?.matches);
  let ambientObserver=null,parts=[],ticking=false,lastTime=0,scope=null;
  const ambient=new Map();
 
@@ -206,13 +186,16 @@ export function createMotion({documentObject=document,windowObject=window,storag
   runLoops();arm();
  }
 
- function set(next,{keep=true}={}){
-  if(next!=='on'&&next!=='paused')throw new RangeError('Motion is "on" or "paused"');
-  if(keep)writePreference(storage,next);
-  if(next===state)return state;
-  state=next;apply();
-  for(const listener of [...listeners])listener(state);
-  return state;
+ /** Follow the device setting when it changes while the page is open. */
+ function follow(){
+  const next=motionState(!!reducedQuery?.matches);
+  if(next!==state){state=next;apply();}
+ }
+ /** A hidden tab holds every animation still (state.css); loops are also let go. */
+ function markTab(){
+  const hidden=!visible();
+  if(hidden&&!root.hasAttribute('data-tab-hidden'))root.setAttribute('data-tab-hidden','');
+  else if(!hidden&&root.hasAttribute('data-tab-hidden'))root.removeAttribute('data-tab-hidden');
  }
 
  function stopObserving(){
@@ -246,37 +229,29 @@ export function createMotion({documentObject=document,windowObject=window,storag
 
  const onScroll=()=>requestTick();
  const onResize=()=>{runLoops();if(allowed()){measure();requestTick();}};
- const onVisibility=()=>runLoops();
- const onReduced=()=>{if(readPreference(storage)===null)set(motionState(null,!!reducedQuery.matches),{keep:false});};
- const onStorage=event=>{if(event.key===MOTION_KEY||event.key===null)set(motionState(readPreference(storage),!!reducedQuery?.matches),{keep:false});};
+ const onVisibility=()=>{markTab();runLoops();};
+ const onReduced=()=>follow();
  windowObject.addEventListener('scroll',onScroll,{passive:true});
  windowObject.addEventListener('resize',onResize);
  windowObject.addEventListener('load',onResize);
- windowObject.addEventListener('storage',onStorage);
  documentObject.addEventListener('visibilitychange',onVisibility);
  reducedQuery?.addEventListener?.('change',onReduced);
+ markTab();
  documentObject.fonts?.ready?.then(()=>{if(allowed()){measure();requestTick();}});
 
  return Object.freeze({
   state:()=>state,
   allowed,
-  set:next=>set(next),
-  toggle:()=>set(state==='on'?'paused':'on'),
-  subscribe(listener,{signal}={}){
-   listeners.add(listener);const stop=()=>listeners.delete(listener);
-   signal?.addEventListener('abort',stop,{once:true});return stop;
-  },
   observe,
   /** Call after something changed the page's height (a row opened, cards were swapped). */
   remeasure(){if(allowed()){measure();requestTick();}},
   running:()=>[...ambient.keys()].filter(key=>key.hasAttribute('data-running')),
   waiting:()=>parts.filter(part=>!part.done).length,
   dispose(){
-   stopObserving();listeners.clear();
+   stopObserving();root.removeAttribute('data-tab-hidden');
    windowObject.removeEventListener('scroll',onScroll);
    windowObject.removeEventListener('resize',onResize);
    windowObject.removeEventListener('load',onResize);
-   windowObject.removeEventListener('storage',onStorage);
    documentObject.removeEventListener('visibilitychange',onVisibility);
    reducedQuery?.removeEventListener?.('change',onReduced);
   }

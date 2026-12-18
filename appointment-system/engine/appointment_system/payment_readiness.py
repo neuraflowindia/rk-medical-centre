@@ -2,37 +2,46 @@
 
 Saved orders retain their own credentials and recovery path. An unavailable
 writer must not turn an uncertain online request into an at-clinic booking.
+Settings format 3 (C5): checkout sends the database every provider's ready
+record; the database picks hers, so no order can start on another account.
+Chunk 03 (plan section 8.1): the installation's one merchant of versions 1 and 2
+(`expected_merchant`) and version 2's `payment_availability` left with them.
 """
-from .razorpay import RazorpayFailure
+from .razorpay import RazorpayFailure, merchant_identity
 from .storage import UnavailableStore
-from .webhook import WebhookAccount, WebhookRegistry
+from .webhook import WebhookRegistry
 
 
-def expected_merchant(store, accounts, *, webhook=None, ingress=None, strict=False):
-    if accounts is None:
-        return None
-    configured = store.payment_intake()
-    if not isinstance(configured, dict):
-        return None
+def _fits(accounts, webhook, record, mode_rule):
+    provider, merchant, mode, version, state = record
+    return (provider is not None and state == 'active' and mode_rule is not None and mode_rule.allows(mode)
+            and isinstance(webhook, WebhookRegistry) and webhook.holds(merchant, mode)
+            and accounts.pinned(merchant, mode, version).creation_allowed is True)
+
+
+def ready_accounts(accounts, webhook, ingress, *, mode_rule):
+    """Every provider's active record that may create orders now, as the checkout's `p_expected`.
+
+    It fits the mode rule, its merchant's notices can be authenticated, and the provider journal is
+    configured (not probed). Version 1 records never enter the list; nothing is ready without accounts.
+    """
+    if accounts is None or ingress is None or isinstance(ingress, UnavailableStore):
+        return []
     try:
-        expected = {key: configured[key] for key in ('merchant_id', 'mode', 'credential_version')}
-        adapter = accounts.current(expected['merchant_id'], expected['mode'])
-        if adapter.credentials.version != expected['credential_version']:
-            return None
-        if strict:
-            if configured.get('public_open') is not True or ingress is None or isinstance(ingress, UnavailableStore):
-                return None
-            hooks = webhook.accounts if isinstance(webhook, WebhookRegistry) else (webhook,) if isinstance(webhook, WebhookAccount) else ()
-            if not any(h.merchant_id == expected['merchant_id'] and h.mode == expected['mode'] for h in hooks):
-                return None
-        return expected
-    except (KeyError, ValueError, RazorpayFailure):
-        return None
+        return [{'provider_id': provider, 'merchant_id': merchant, 'mode': mode, 'credential_version': version}
+                for provider, merchant, mode, version, state in accounts.records()
+                if _fits(accounts, webhook, (provider, merchant, mode, version, state), mode_rule)]
+    except (KeyError, ValueError, TypeError, RazorpayFailure):
+        return []
 
 
-def payment_availability(policy, expected):
-    """The caller has already passed supported booking admission."""
-    foundation = policy.get('schedule_browsing_open') is True
-    return {method: {'available': foundation and (method == 'at_clinic' or expected is not None),
-                     'reason': None if foundation and (method == 'at_clinic' or expected is not None) else 'temporarily_unavailable'}
-            for method in policy['policy']['payment_methods']}
+def usable_record(accounts, webhook, provider, merchant, mode, version, *, mode_rule):
+    """Whether the host holds this provider's active record as `ready_accounts` would (journal aside)."""
+    if accounts is None or type(provider) is not str:
+        return False
+    identity = merchant_identity(merchant)
+    try:
+        return any(record[:4] == (provider, identity, mode, version) and _fits(accounts, webhook, record, mode_rule)
+                   for record in accounts.records())
+    except (KeyError, ValueError, TypeError, RazorpayFailure):
+        return False

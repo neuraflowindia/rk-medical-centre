@@ -1,4 +1,8 @@
-"""The existing owner transaction binds a new release before map/backfill commit."""
+"""The existing owner transaction binds a new release before map/backfill commit.
+
+Chunk 03 (073, plan section 8; build map row V-4, lane V): the clinic is the format 3 one
+(`test_resource_booking.clinic_3`); version 2's clinic left with 073 (072 refuses a document not of format 3 here).
+"""
 from copy import deepcopy
 from unittest.mock import patch
 from uuid import uuid4
@@ -7,13 +11,18 @@ from tools.setup import configure_resource_calendars, SetupError
 from tools.checks.sql_target import literal
 from appointment_system.settings import Installation
 from appointment_system.serialization import fingerprint
-from .test_resource_booking import ResourceFixture
+from .test_resource_booking import ClinicFixture
 from .test_in_person_calendar import CALENDARS
 
-class CalendarCutoverSQL(ResourceFixture):
+class CalendarCutoverSQL(ClinicFixture):
     def setUp(self):
         super().setUp()
         self.db.sql('TRUNCATE appointment_system.google_workbooks,appointment_system.google_resources,appointment_system.google_resource_grants CASCADE;')
+        # Session 07 (plan section 4.4, MR-25; pass A1's reversed order): the cutover refuses while any work is under a
+        # live lease (`setup_delivery_busy`). An earlier module's claimed enquiry email (`test_sql_enquiry_flow` leaves
+        # one, 90 seconds) or claimed payment notice sits in a table the clinic fixture does not clear, so enquiries
+        # and payment notices start from none here too, as `EnquiryFixture` and `test_sql_booking.BookingFixture` do.
+        self.db.sql('TRUNCATE appointment_system.enquiries CASCADE;TRUNCATE appointment_system.provider_inbox;')
         self.saved=self.clinic()
         before=self.db.value('SELECT specification FROM appointment_system.installation WHERE singleton;')
         before['resource_notifications']=dict(CALENDARS)

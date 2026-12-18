@@ -140,6 +140,10 @@ test('PDF busy/error/ready states and product checking revoke the actual local B
  await page.evaluate(()=>proof.mode({checking:true,verified:false}));await page.waitForFunction(()=>!document.querySelector('a[download]'));
  assert.equal(await page.getByRole('button',{name:'Download appointment PDF',exact:true}).isDisabled(),true);
  await page.evaluate(()=>proof.mode({checking:false,verified:true}));await button.click();await link.waitFor();
+ // F12: after five seconds the links end, and the ready line goes with them; the same button makes the PDF again.
+ const ready=page.getByText('Your PDF is ready. Use Download PDF or Open PDF.',{exact:true});assert.equal(await ready.count(),1);
+ await page.waitForFunction(()=>!document.querySelector('a[download]'),null,{timeout:10000});assert.equal(await ready.count(),0);
+ assert.equal(await button.isEnabled(),true);await button.click();await link.waitFor();assert.equal(await ready.count(),1);
  await page.evaluate(()=>proof.unmount());assert.equal(await page.getByRole('link').count(),0);
 }));
 

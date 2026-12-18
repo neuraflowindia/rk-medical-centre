@@ -320,7 +320,7 @@ export const detailsNotice=Object.freeze({
 export const privacyChoices=Object.freeze({
  offered:false,
  title:'Your privacy choices',
- paragraphs:Object.freeze(['Visit measurement is not in use on this website. Only your own choices here (privacy and motion) are saved, on this device.']),
+ paragraphs:Object.freeze(['Visit measurement is not in use on this website. Only your own privacy choice here is saved, on this device.']),
  accept:'Close'
 });
 
@@ -343,8 +343,7 @@ export const footer=Object.freeze({
  registrations:Object.freeze(doctorOrder.map(id=>Object.freeze({id,name:doctors[id].name,path:doctors[id].path,line:registrationLine(id)}))),
  directions:Object.freeze({label:actionLabels.directions,href:directions}),
  detailsNotice:detailsNotice.title,
- privacyChoices:'Change privacy choices',
- motion:Object.freeze({pause:'Pause motion',play:'Play motion'})
+ privacyChoices:'Change privacy choices'
 });
 /** "© 2026 R. K. Medical Centre" (the footer's lockup already names the place) */
 export function copyrightLine(year=new Date().getFullYear()){return `© ${year} ${clinicName}`;}

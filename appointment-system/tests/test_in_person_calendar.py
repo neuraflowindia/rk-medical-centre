@@ -20,9 +20,9 @@ from appointment_system.google_resources import Resources
 from appointment_system.google_workspace import Workspace, WorkspaceFailure, event_id
 from appointment_system.in_person_calendar import InPersonCalendar, calendar_resource
 from appointment_system.google_delivery import run_google_delivery_once
-from appointment_system.company_control import calendar_connection_buttons
 from appointment_system.resource_consent import Start
-from .fixtures import installation
+from .fixtures import business, installation
+from .settings_v3_cases import base as format_3
 from .test_resource_booking import resource_business
 from .test_google_resources import cipher, spec, WEB
 from .test_keys import ring
@@ -34,7 +34,9 @@ def calendar_installation():
 
 class CalendarFixture(TestCase):
     def setUp(self):
-        self.profile=Profile(Installation.parse(calendar_installation()),BusinessSettings.parse(resource_business()))
+        # Chunk 03 (plan section 8.1): the process binds a format 3 document (the engine serves no other); the
+        # bookings below keep version 2's in-person snapshot (an old row on a moved clinic website).
+        self.profile=Profile(Installation.parse(calendar_installation()),BusinessSettings.parse(format_3()))
         bound=patch.object(configuration,'_profile',self.profile);bound.start();self.addCleanup(bound.stop)
         self.resource='calendar_first';self.role='doctor-first';self.owner=CALENDARS['first']
         self.grant=Grant(self.role,'synthetic-doctor-one',self.owner,'synthetic-refresh',RESOURCE_SCOPES['calendar'],None,(self.resource,))
@@ -65,13 +67,17 @@ class CalendarSettings(CalendarFixture):
                         {'first':'DOCTOR-ONE@example.test'},{'first':'doctor-one@example.test','second':'doctor-one@example.test'}):
             value=calendar_installation();value['resource_calendars']=mapping
             with self.subTest(mapping=mapping),self.assertRaises(Rejected):Installation.parse(value)
-    def test_bootstrap_requires_actual_in_person_resources(self):
-        for mapping,policy in [({'unknown':'doctor-one@example.test'},resource_business()),(CALENDARS,configuration.business()|{'meeting':'google_meet'})]:
+    def test_bootstrap_binds_the_map_on_format_3_and_refuses_the_older_documents(self):
+        # Chunk 03 (plan section 8.1): version 2's membership rule (a calendar only for its in-person resources) left
+        # with version 2, which the process refuses whole; format 3 binds the map (D17, `FormatThreeCalendarMap`).
+        for mapping,policy in [({'unknown':'doctor-one@example.test'},resource_business()),(CALENDARS,resource_business()),
+                               (CALENDARS,business())]:
             value=calendar_installation();value.update(resource_calendars=mapping,resource_notifications=mapping)
-            with patch.object(configuration,'_profile',None),self.assertRaises((ValueError,Rejected)):
+            with patch.object(configuration,'_profile',None),self.assertRaises(Rejected) as refused:
                 configuration.configure(value,policy)
+            self.assertEqual(refused.exception.code,'settings_version_not_supported')
         with patch.object(configuration,'_profile',None):
-            self.assertEqual(configuration.configure(calendar_installation(),resource_business()).facts()['resource_calendars'],CALENDARS)
+            self.assertEqual(configuration.configure(calendar_installation(),format_3()).facts()['resource_calendars'],CALENDARS)
     def test_doctor_permissions_never_join_staff_principals(self):
         self.assertNotIn(self.role,OWNERS);self.assertEqual(resource_owners()[self.role],self.owner)
         self.assertEqual(resource_roles()[self.resource],self.role)
@@ -95,17 +101,10 @@ class CalendarSettings(CalendarFixture):
         with self.assertRaises(GoogleFailure):encrypted.open(saved,'calendar_second',now=datetime.now(timezone.utc))
         with self.assertRaises(GoogleFailure):encrypted.open(saved|{'grant_format':'legacy'},self.resource,now=datetime.now(timezone.utc))
         with self.assertRaises(GoogleFailure):GrantCipher(WEB,ring(purpose='google-grant')).seal_attempt(attempt,'connect')
-    def test_company_controls_name_both_calendars_but_public_html_omits_owner_addresses(self):
-        buttons=calendar_connection_buttons()
-        for resource in ('first','second'):
-            self.assertIn('data-google-resource="calendar_'+resource+'"',buttons)
-            self.assertIn('Doctor '+resource.title(),buttons)
-            self.assertNotIn(CALENDARS[resource],buttons)
-        self.assertNotIn('data-google-resource="calendar"',buttons)
+    def test_a_consent_start_names_only_a_declared_calendar(self):
+        # The company page's calendar buttons are gone with the page (2.0, chunk 01); the declared-resource check stays.
         self.assertEqual(Start(resource=self.resource).resource,self.resource)
         with self.assertRaises(ValueError):Start(resource='calendar_unknown')
-        with patch.object(configuration,'_profile',Profile(Installation.parse(installation()),self.profile.initial_business)):
-            self.assertIn('data-google-resource="calendar"',calendar_connection_buttons())
     def test_oauth_asks_only_calendar_owned_and_resource_consent_cannot_sign_in(self):
         provider=GoogleOAuth(OAuthSettings(WEB,'synthetic-secret',configuration.origin()),resource=self.resource)
         attempt=Attempt.new(self.role);query=parse_qs(urlsplit(provider.authorization_url(attempt)).query)
@@ -114,18 +113,6 @@ class CalendarSettings(CalendarFixture):
             with self.assertRaises(GoogleFailure):method(attempt,**args)
         with self.assertRaises(GoogleFailure):provider.sign_in(attempt,'synthetic-code')
         with self.assertRaises(WorkspaceFailure):Workspace(self.access)
-    def test_actual_company_html_contains_both_named_controls_without_private_owners(self):
-        from fastapi import FastAPI
-        from fastapi.testclient import TestClient
-        from appointment_system.company_control import router
-        application=FastAPI();application.include_router(router(None))
-        response=TestClient(application).get('/company/booking-control')
-        self.assertEqual(response.status_code,200)
-        self.assertNotIn('CALENDAR_RESOURCE_BUTTONS',response.text)
-        self.assertEqual(response.text.count('data-google-resource="calendar_'),2)
-        self.assertNotIn(CALENDARS['first'],response.text)
-        self.assertEqual(response.headers['x-robots-tag'],'noindex, nofollow')
-
     def test_signed_doctor_exchange_checks_owner_nonce_subject_and_keeps_minimal_scope(self):
         import time
         from .test_google_oauth import GoogleOAuthTests
@@ -276,3 +263,63 @@ class PrivateCalendarWorker(CalendarFixture):
         self.assertEqual(run_google_delivery_once(store,SimpleNamespace(resources=object()))['state'],'attention')
         store.finish_google_delivery.return_value=False
         self.assertEqual(run_google_delivery_once(store,SimpleNamespace(resources=object())),{'processed':0,'retry':True})
+
+
+class FormatThreeCalendarMap(TestCase):
+    """Chunk 04 (D17): on format 3 the process checks only the map's form and the address rule."""
+
+    def test_a_provider_missing_from_the_install_time_document_can_be_mapped(self):
+        from .settings_v3_cases import base
+        declared = {'sudha': 'sudha@example.test', 'asha': 'asha@example.test'}
+        value = installation() | {'resource_notifications': dict(declared), 'resource_calendars': dict(declared)}
+        with patch.object(configuration, '_profile', None):
+            facts = configuration.configure(value, base()).facts()
+            self.assertEqual(facts['resource_calendars'], declared)
+            self.assertNotIn('sudha', {provider['id'] for provider in configuration.business()['providers']})
+            self.assertEqual(resource_roles()['calendar_sudha'], 'doctor-sudha')
+
+    def test_the_address_rule_and_unique_addresses_still_hold_on_format_3(self):
+        from .settings_v3_cases import base
+        for notifications, mapped in (({'sudha': 'sudha@example.test'}, {'sudha': 'other@example.test'}),
+                                      ({}, {'sudha': 'sudha@example.test'}),
+                                      ({'sudha': 'same@example.test', 'asha': 'same@example.test'},
+                                       {'sudha': 'same@example.test', 'asha': 'same@example.test'})):
+            value = installation() | {'resource_notifications': notifications, 'resource_calendars': mapped}
+            with self.subTest(mapped=mapped), patch.object(configuration, '_profile', None), self.assertRaises(Rejected):
+                configuration.configure(value, base())
+
+    def test_versions_1_and_2_are_refused_whole(self):
+        # Chunk 03 (plan section 8.1): the hosted application refuses a version 1 or 2 document (version 2's
+        # membership rule and version 1's calendar refusal left with them); nothing is bound.
+        unknown = installation() | {'resource_notifications': {'unknown': 'doctor-one@example.test'},
+                                    'resource_calendars': {'unknown': 'doctor-one@example.test'}}
+        for value, document in ((calendar_installation(), business()), (unknown, resource_business()),
+                                (installation(), business())):
+            with self.subTest(version=document['version']), patch.object(configuration, '_profile', None):
+                with self.assertRaises(Rejected) as refused:
+                    configuration.configure(value, document)
+                self.assertEqual((refused.exception.code, refused.exception.status), ('settings_version_not_supported', 422))
+                self.assertIsNone(configuration._profile)
+
+    def test_one_process_keeps_one_installation_and_reads_only_its_explicit_files(self):
+        import tempfile
+        from pathlib import Path
+        from appointment_system.serialization import canonical
+        from .settings_v3_cases import base
+        with patch.object(configuration, '_profile', None):
+            configuration.configure(installation(), base())
+            self.assertEqual(configuration.configure(installation(), base()).initial_business.version, 3)
+            with self.assertRaisesRegex(ValueError, 'fresh process'):
+                configuration.configure(calendar_installation(), base())
+            self.assertEqual(configuration.worker_origin(), installation()['worker']['origin'])
+        with patch.object(configuration, '_profile', None), self.assertRaises(Rejected) as unavailable:
+            configuration.profile()
+        self.assertEqual((unavailable.exception.code, unavailable.exception.status), ('temporarily_unavailable', 503))
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder) / 'project.json'
+            with patch.object(configuration, '_profile', None), self.assertRaisesRegex(ValueError, 'Explicit project settings'):
+                configuration.load(project)
+            project.write_bytes(canonical(installation()))
+            (Path(folder) / 'business-settings.json').write_bytes(canonical(base()))
+            with patch.object(configuration, '_profile', None):
+                self.assertEqual(configuration.load(project).initial_business.version, 3)

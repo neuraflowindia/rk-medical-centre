@@ -7,8 +7,7 @@ import {doctorOrder} from '../clinic/care-catalogue.mjs';
 import {doctorAvatars,closePortraits,clinicObjects} from '../clinic/client-media.mjs';
 import {bookForSomeoneElseAnswer} from '../clinic/standins.mjs';
 import {addressCard,actionLabels,doctorNeed,doctorShortName,localPhone,pagePaths} from '../clinic/page-content/shared.mjs';
-import {dateRange,localDate,money,timeLabel} from '../../appointment-system/browser/display-formatting.mjs';
-import {paymentAvailable} from '../../appointment-system/browser/booking/experience-contract.mjs';
+import {localDate,money,timeLabel} from '../../appointment-system/browser/display-formatting.mjs';
 
 const NBSP=' ',JOIN='\u2060';
 /** Keep short pairs on one line, as the site's templates do: "Dr. Sanjay", "10:20 am", "94150 49410", "UP - 226016". */
@@ -56,6 +55,8 @@ export const words=Object.freeze({
   noneLeft:day=>`No starting times are left on ${day}. Choose another day, or call the clinic.`,
   noneInSession:session=>`No ${session} times are left.`,
   noSession:(session,weekday)=>`No ${session} appointments on ${weekday}s.`,
+  // the doctor does not sit that day: a weekday off, leave, or a day the clinic is closed
+  dayOff:day=>`No appointments on ${day}. Choose another day, or call the clinic.`,
   retry:'Check available times again',
   // the day's times could not be read (the engine's own sentence speaks of payments, which is wrong for this moment)
   failed:'We could not load the times. Check again, or call the clinic.',
@@ -99,37 +100,41 @@ export const words=Object.freeze({
   // the last step also shows whose visit it is: what the tick box asks the visitor to check
   details:'Your details',patient:'Patient',phone:'Phone',email:'Email',
   changeDetails:'Change your details',
-  atClinic:'pay at the clinic',
+  // the doctor's own way of being paid (booking 2.0's route): "direct" is paid at the clinic
+  direct:'pay at the clinic',
   online:'pay online'
  }),
+ // How the visit is paid: the doctor's route, said as a fact (there is nothing to choose).
  payment:Object.freeze({
   legend:'Payment',
-  at_clinic:'Pay at the clinic',
+  direct:'Pay at the clinic',
   online:'Pay online',
-  atClinicNote:fee=>`${fee} when you arrive.`,
+  directNote:fee=>`${fee} when you arrive.`,
   onlineNote:'Continue to secure payment after this step.',
-  // The engine's own words for a method it reports as unavailable.
-  unavailable:'Temporarily unavailable',
-  chosenUnavailable:'This payment option is unavailable. Please choose another available option.',
   // Before the last press only the fact is said; the number to call is on the appointment card and in the header.
   later:'You can change or cancel later by calling the clinic.'
  }),
  confirm:Object.freeze({
   ack:'I have checked the doctor, day, starting time and my details.',
-  at_clinic:'Confirm appointment',
+  direct:'Confirm appointment',
   online:'Continue to payment',
   saving:'Saving your appointment…',
   // the line under the tick box: what the last press does, or the one thing it still waits for
   final:'This books your visit straight away.',
   tick:'Tick the box to confirm.',
-  payFirst:'Choose a payment option first.',
+  // Cloudflare's check that a person is booking: usually done unseen within a second or two
+  guard:'Running a quick safety check…',
   checking:'Checking the latest times…'
+ }),
+ // Cloudflare's check could not be made in this browser (blocked, or no connection to it)
+ guard:Object.freeze({
+  failed:'The safety check did not load. Try it again, or call the clinic.',
+  retry:'Try the check again'
  }),
  // said beside the thing that is still missing when the step's main button is pressed too early
  ask:Object.freeze({
   time:'Choose a starting time to continue.',
-  day:'Choose another day to continue.',
-  payment:'Choose how you would like to pay.'
+  day:'Choose another day to continue.'
  }),
  contact:Object.freeze({
   change:'To change or cancel, call',
@@ -213,20 +218,72 @@ export function doctorChoice(service){
   avatar:id?doctorAvatars[id]:null,short:id?doctorShortName(id):service.name});
 }
 
-/** Can the booking steps be drawn from this policy? (The clinic's kind of booking: a visit in person.) */
+/**
+ * Can the booking steps be drawn from this policy? Booking 2.0's settings format 3, as its booking
+ * interface folds it (`policy.version` 3), for the clinic's kind of booking: a visit in person.
+ */
 export function usablePolicy(data){
  const policy=data?.policy;
- return !!policy&&policy.version===2&&policy.meeting==='in_person'&&policy.display_duration===false;
+ return !!policy&&policy.version===3&&policy.meeting==='in_person'&&policy.display_duration===false;
 }
-/** The doctor cards, in the engine's order: only services the clinic has switched on. */
+/** The doctor cards, in the engine's order: only services that can be booked now. */
 export function doctorChoices(data){
  return usablePolicy(data)?data.policy.services.filter(item=>item.enabled).map(doctorChoice):[];
 }
-/** The weekly sitting hours of the doctor behind a service, or null when they are not known. */
-export function sittingHours(data,service){
+
+// ---------- each doctor's hours, leave and the clinic's closed days (booking 2.0's public read) ----------
+//
+// The booking policy answer carries the website's public read. The engine's booking interface folds
+// it into its own state and keeps no hours, so the page keeps the few facts it draws from the same
+// answer (browser.mjs reads them as the answer passes): each doctor's weekly hours, her own booking
+// window, her leave (`away`) and the days the clinic is closed (`closed`). They only shape what is
+// drawn; the engine stays the judge of every time it offers and every booking it takes.
+
+const HEX64=/^[a-f0-9]{64}$/u,CLOCK=/^([01]\d|2[0-3]):[0-5]\d$/u;
+const isWhole=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
+const isMoment=value=>typeof value==='string'&&value.length<=40&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/u.test(value)&&Number.isFinite(Date.parse(value));
+const isWindow=item=>!!item&&typeof item==='object'&&isWhole(item.weekday,0,6)&&CLOCK.test(item.start)&&CLOCK.test(item.end);
+const isSpan=item=>!!item&&typeof item==='object'&&isMoment(item.starts_at)&&isMoment(item.ends_at)&&Date.parse(item.starts_at)<Date.parse(item.ends_at);
+const spans=list=>Object.freeze((list||[]).map(item=>Object.freeze({starts_at:item.starts_at,ends_at:item.ends_at})));
+/**
+ * The schedule facts of a public read, or null when the read is not one the page can use (then no
+ * day is ruled out by hours, leave or closures: the engine's own answers still say what is free).
+ */
+export function readSchedule(read){
+ const site=read?.site;
+ if(!read||typeof read!=='object'||read.contract!==1||!HEX64.test(read.revision||'')||!site||typeof site!=='object'
+  ||!isWhole(site.horizon_days,1,365)||!Array.isArray(read.providers))return null;
+ if(site.closed!==undefined&&!(Array.isArray(site.closed)&&site.closed.every(isSpan)))return null;
+ const providers={};
+ for(const provider of read.providers){
+  const horizon=provider?.timing?.horizon_days??null;
+  if(typeof provider?.id!=='string'||!Array.isArray(provider.hours)||!provider.hours.every(isWindow)||!(horizon===null||isWhole(horizon,1,365))
+   ||provider.away!==undefined&&!(Array.isArray(provider.away)&&provider.away.every(isSpan)))return null;
+  providers[provider.id]=Object.freeze({hours:Object.freeze(provider.hours.map(item=>Object.freeze({weekday:item.weekday,start:item.start,end:item.end}))),
+   horizon,away:spans(provider.away)});
+ }
+ return Object.freeze({revision:read.revision,horizon:site.horizon_days,closed:spans(site.closed),providers:Object.freeze(providers)});
+}
+/**
+ * The schedule of the doctor behind a service: {hours, horizon, off} (`off` her leave and the
+ * clinic's closed days), or null when it is not known: the facts kept are of another version of the
+ * read than the engine's policy (`quote_version` is the read's revision), or name no such doctor.
+ */
+export function doctorSchedule(data,schedule,service){
+ if(!usablePolicy(data)||!schedule||schedule.revision!==data.quote_version)return null;
+ const resource=data.policy.services.find(item=>item.id===service)?.resource_id;
+ const doctor=resource?schedule.providers[resource]:undefined;
+ return doctor?Object.freeze({hours:doctor.hours,horizon:doctor.horizon??schedule.horizon,off:Object.freeze([...doctor.away,...schedule.closed])}):null;
+}
+/**
+ * The days that can be booked: from the clinic's today (by the engine's clock) for the doctor's own
+ * window of N days, which counts today as the first (booking 2.0's rule). Without her schedule, the
+ * website's window. null until the engine's policy is read.
+ */
+export function bookingWindow(data,doctor=null){
  if(!usablePolicy(data))return null;
- const chosen=data.policy.services.find(item=>item.id===service);
- return data.policy.resources.find(item=>item.id===chosen?.resource_id)?.weekly_windows||null;
+ const first=localDate(data.server_now,data.policy.timezone);
+ return Object.freeze({first,last:addDays(first,(doctor?.horizon??data.policy.horizon_days)-1)});
 }
 
 // ---------- days ----------
@@ -243,23 +300,55 @@ export function dayLong(iso){return isDay(iso)?`${dayPart(iso,{weekday:'long'})}
 /** "Tue 17 Nov" */
 export function dayShort(iso){return isDay(iso)?`${dayPart(iso,{weekday:'short'})} ${dayPart(iso,{day:'numeric'})} ${dayPart(iso,{month:'short'})}`:'';}
 
+/** The instant a calendar day begins on the clinic's clock. */
+export function dayStart(iso,timezone='Asia/Kolkata'){
+ const guess=Date.parse(iso+'T00:00:00Z');
+ const offset=at=>{
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',
+   hour:'numeric',minute:'numeric',second:'numeric'}).formatToParts(new Date(at)).map(part=>[part.type,Number(part.value)]));
+  return Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second)-at;
+ };
+ const first=guess-offset(guess);
+ return guess-offset(first);
+}
+/** Is the whole day (on the clinic's clock) inside one of the spans of leave or closure? */
+export function dayClosed(iso,off=[],timezone='Asia/Kolkata'){
+ if(!isDay(iso)||!off.length)return false;
+ const from=dayStart(iso,timezone),to=dayStart(addDays(iso,1),timezone);
+ return off.some(span=>Date.parse(span.starts_at)<=from&&Date.parse(span.ends_at)>=to);
+}
 /** How many day tiles are offered before "Later date". Two weeks: on wide screens each column is a weekday. */
 export const DAY_TILES=14;
 /**
  * The day tiles, starting at the clinic's own "today".
- *   first, last  the engine's booking window (ISO days)
+ *   first, last  the booking window (ISO days)
  *   hours        the chosen doctor's weekly sitting hours, or null when not known (then no day is ruled out)
- * A tile is `available` when the day is inside the window and the doctor sits that weekday.
+ *   off          her leave and the clinic's closed days (spans of time, as the public read gives them)
+ * A tile is `available` when the day is inside the window, the doctor sits that weekday and the
+ * whole day is neither her leave nor a day the clinic is closed. (Leave for part of a day leaves the
+ * day open: the engine simply offers no times inside it.)
  */
-export function dayTiles({first,last,hours=null,count=DAY_TILES}={}){
+export function dayTiles({first,last,hours=null,off=[],timezone='Asia/Kolkata',count=DAY_TILES}={}){
  if(!isDay(first))return [];
  return Array.from({length:count},(_,index)=>{
   const iso=addDays(first,index);
   const sits=hours===null||hours.some(window=>window.weekday===weekdayOf(iso));
   return Object.freeze({iso,label:index===0?words.day.today:dayPart(iso,{weekday:'short'}),number:dayPart(iso,{day:'numeric'}),
-   month:dayPart(iso,{month:'short'}),spoken:dayLong(iso),available:sits&&(!isDay(last)||iso<=last)});
+   month:dayPart(iso,{month:'short'}),spoken:dayLong(iso),available:sits&&(!isDay(last)||iso<=last)&&!dayClosed(iso,off,timezone)});
  });
 }
+/**
+ * The day to show when a doctor is chosen: the day on screen while she can be seen that day (or it
+ * lies beyond the tiles, in the date box), otherwise her next day that can be chosen (her first one
+ * when none follows); the day on screen when she has none.
+ */
+export function openDayFor(tiles,current){
+ if(!tiles.length||tiles.some(tile=>tile.available&&tile.iso===current)||dayBeyondTiles(tiles,current))return current;
+ const open=tiles.filter(tile=>tile.available);
+ return (open.find(tile=>tile.iso>current)||open[0])?.iso||current;
+}
+/** The chosen day is one of the tiles, and the doctor cannot be seen on it. */
+export function dayIsOff(tiles,iso){return tiles.some(tile=>tile.iso===iso&&!tile.available);}
 /**
  * The day tiles are one stop for the Tab key; the arrow keys move between the days that can be
  * chosen (Home and End go to the first and last). Returns the day to move to, or "" to stay.
@@ -413,41 +502,41 @@ export function detailProblems(details,{requiredContacts=['phone']}={}){
 export const DETAIL_FIELDS=Object.freeze(['full_name','phone','email']);
 
 /**
- * What the last step still needs before the last press: "" when it may go, else "checking" (the
- * engine is re-reading the options or the times), "payment" or "tick". Admission is not part of
- * it: a press made during a booking-state check is kept and handed over when the check ends.
+ * Does the last press need Cloudflare's check? Booking 2.0 asks for it on a booking paid at the
+ * clinic while the clinic does not check the visitor's phone with a code.
  */
-export function stepThreeMissing({usable,state,methodAvailable=false,held=null}){
- if(!usable||!state.policyFresh||!state.slotsFresh||!state.slot||!state.quote||held)return 'checking';
- if(!state.payment_method||!methodAvailable)return 'payment';
- return state.ack?'':'tick';
-}
-/** The payment options in the order they are listed: the ones that can be chosen first; otherwise the engine's order. */
-export function paymentOrder(methods,isAvailable){
- const list=[...(methods||[])];
- return [...list.filter(method=>isAvailable(method)),...list.filter(method=>!isAvailable(method))];
+export function needsGuard(state){
+ return state?.payment_method==='direct'&&state.policy?.policy.phone_code===false;
 }
 /**
- * The last button's words. It always names what the press will do: with no option chosen yet,
- * that is the first option that can be chosen (`offered`, in listed order).
+ * What the last step still needs before the last press: "" when it may go, else "checking" (the
+ * engine is re-reading the options or the times, or offers no way to pay for this doctor now),
+ * "tick", or "guard" (Cloudflare's check has not answered yet). The way to pay is the doctor's own:
+ * there is nothing to choose. Admission is not part of it: a press made during a booking-state
+ * check is kept and handed over when the check ends.
  */
-export function confirmLabel({busy=false,method='',offered=[]}={}){
+export function stepThreeMissing({usable,state,methodAvailable=false,held=null}){
+ if(!usable||!state.policyFresh||!state.slotsFresh||!state.slot||!state.quote||held||!state.payment_method||!methodAvailable)return 'checking';
+ if(!state.ack)return 'tick';
+ return needsGuard(state)&&!state.details?.turnstile_token?'guard':'';
+}
+/** The last button's words: what the press will do for the doctor's way of being paid. */
+export function confirmLabel({busy=false,method=''}={}){
  if(busy)return words.confirm.saving;
- const named=[method,...offered].find(item=>item==='at_clinic'||item==='online');
- return words.confirm[named||'at_clinic'];
+ return method==='online'?words.confirm.online:words.confirm.direct;
 }
 /** The line under the tick box: what the last press does, or the one thing it still waits for. */
 export function confirmHint({missing=''}={}){
- return missing==='payment'?words.confirm.payFirst:missing==='tick'?words.confirm.tick:missing==='checking'?words.confirm.checking:words.confirm.final;
+ return missing==='tick'?words.confirm.tick:missing==='guard'?words.confirm.guard:missing==='checking'?words.confirm.checking:words.confirm.final;
 }
 /**
  * Which part of the step the visitor is shown when the main button is pressed too early:
- * "doctor", "day" (no starting time can be chosen on the day shown), "time", "payment", "tick",
- * or "" when there is nothing to point at (the engine is still reading).
+ * "doctor", "day" (no starting time can be chosen on the day shown), "time", "tick", "guard"
+ * (Cloudflare's box), or "" when there is nothing to point at (the engine is still reading).
  */
 export function askFor({step,missing='',timesShown=true}={}){
  if(step===1)return missing==='doctor'?'doctor':missing==='time'?(timesShown?'time':'day'):'';
- if(step===3)return missing==='payment'||missing==='tick'?missing:'';
+ if(step===3)return missing==='tick'||missing==='guard'?missing:'';
  return '';
 }
 
@@ -569,7 +658,7 @@ export function pdfKeepsCursor(state,now){
 //     the page again on Back and Forward; the booking screens then take the same coordinator up
 //     again instead of starting a new one). In memory only;
 //   - for a refresh, in the tab's own storage (sessionStorage, where the engine keeps its booking
-//     reference): one record with the doctor, day, starting time, payment option and the four
+//     reference): one record with the doctor, day, starting time, the way of paying and the four
 //     boxes of step 2: the same details the page already holds while it is open, and nothing more.
 //     The tick is never kept. The record is removed the moment the booking is sent, is not read
 //     once it is DRAFT_MINUTES old, and goes with the tab.
@@ -611,7 +700,8 @@ export function parseDraft(text,now){
  if(!value||typeof value!=='object'||value.v!==1||typeof value.at!=='number'||!(now-value.at>=0&&now-value.at<=DRAFT_MINUTES*60000))return null;
  if(typeof value.chosen!=='boolean'||typeof value.service!=='string'||value.service.length>80||!(value.day===''||isDay(value.day)))return null;
  if(!(value.slot===null||value.slot&&isInstant(value.slot.starts_at)&&isInstant(value.slot.ends_at)))return null;
- if(!['','at_clinic','online'].includes(value.payment_method)||!value.details||typeof value.details!=='object')return null;
+ // (a record kept before booking 2.0 may name "at_clinic": it is read, and the doctor's own route is used)
+ if(!['','at_clinic','direct','online'].includes(value.payment_method)||!value.details||typeof value.details!=='object')return null;
  if(!DRAFT_DETAILS.every(name=>typeof value.details[name]==='string'&&value.details[name].length<=DRAFT_LIMITS[name]))return null;
  return Object.freeze({v:1,at:value.at,chosen:value.chosen,service:value.service,day:value.day,
   slot:value.slot?Object.freeze({starts_at:value.slot.starts_at,ends_at:value.slot.ends_at}):null,payment_method:value.payment_method,
@@ -660,11 +750,13 @@ export function flowStart({mark=null,live=null,saved=null}={}){
 }
 /**
  * Bringing the kept choices back, one engine edit at a time (the engine reads a day's times after
- * each change of doctor or day, and accepts only a starting time it is offering now).
+ * each change of doctor or day, and accepts only a starting time it is offering now). The way of
+ * paying is not handed back: it is the doctor's own, set by the engine with the doctor.
+ *   window  the days that can be booked ({first, last}); without it, the website's window
  * Returns {edits, done, kept}: the edits to hand over next; `done` when nothing more will follow;
  * `kept` is false when the starting time could not be brought back (`gone` when it is no longer offered).
  */
-export function restoreNext({saved,state,usable}){
+export function restoreNext({saved,state,usable,window=null}){
  const wait=Object.freeze({edits:Object.freeze([]),done:false,kept:false,gone:false});
  const stop=(kept,gone=false)=>Object.freeze({edits:Object.freeze([]),done:true,kept,gone});
  if(!saved)return stop(true);
@@ -673,8 +765,8 @@ export function restoreNext({saved,state,usable}){
  if(!saved.chosen||!saved.service)return stop(!saved.slot);
  if(state.service!==saved.service)return state.policy.policy.services.some(item=>item.id===saved.service&&item.enabled)?one('service',saved.service):stop(false);
  if(saved.day&&state.day!==saved.day){
-  const range=dateRange(state.policy);
-  return saved.day>=range.first_date&&saved.day<=range.last_date?one('day',saved.day):stop(false,!!saved.slot);
+  const range=window||bookingWindow(state.policy);
+  return saved.day>=range.first&&saved.day<=range.last?one('day',saved.day):stop(false,!!saved.slot);
  }
  if(!saved.slot)return stop(true);
  if(state.slotsStatus==='loading'||state.slotsStatus==='idle')return wait;
@@ -682,7 +774,6 @@ export function restoreNext({saved,state,usable}){
  const slot=state.slots.find(item=>item.starts_at===saved.slot.starts_at&&item.ends_at===saved.slot.ends_at);
  if(!slot)return stop(false,true);
  if(state.slot?.starts_at!==slot.starts_at)return one('slot',slot);
- if(saved.payment_method&&state.payment_method!==saved.payment_method&&paymentAvailable(state.policy,saved.payment_method))return one('payment_method',saved.payment_method);
  return stop(true);
 }
 /** The furthest step that may be shown: 1 until step 1 is complete, 2 until the details pass, then 3. */
@@ -732,7 +823,7 @@ export function visitSummary({state,usable,chosen=true,shown={},methodAvailable=
   time:settled?timeLabel(state.slot.starts_at,policy.timezone):'',
   waiting:!!service&&waiting&&!settled,
   fee:Number.isSafeInteger(amount)?money(amount):'',
-  payment:methodAvailable&&state.payment_method==='at_clinic'?words.summary.atClinic:methodAvailable&&state.payment_method==='online'?words.summary.online:'',
+  payment:methodAvailable&&['direct','online'].includes(state.payment_method)?words.summary[state.payment_method]:'',
   place:policy?.location?Object.freeze({name:policy.location.name,address:policy.location.address}):null,
   // whose visit it is, as typed on step 2 (shown on the last step)
   patient:Object.freeze({name:String(state.details?.full_name??'').trim(),phone:String(state.details?.phone??'').trim(),email:String(state.details?.email??'').trim()})
@@ -768,10 +859,9 @@ export function askedDoctor(search,fallback=''){
  const named=new URLSearchParams(search||'').get('doctor');
  return doctorOrder.includes(named)?named:fallback;
 }
-/** "₹800 when you arrive." and the other payment rows' second lines. */
-export function paymentNote(method,{available,fee=''}){
- if(!available)return words.payment.unavailable;
- return method==='at_clinic'?words.payment.atClinicNote(fee||'The fee'):words.payment.onlineNote;
+/** "₹800 when you arrive.": the payment line's second line, for the doctor's way of being paid. */
+export function paymentNote(method,{fee=''}={}){
+ return method==='online'?words.payment.onlineNote:words.payment.directNote(fee||'The fee');
 }
 
 // ---------- the appointment card ----------
@@ -800,9 +890,16 @@ export function appointmentCard(receipt){
   time:timeLabel(receipt.starts_at,receipt.timezone),
   instant:receipt.starts_at,
   place:receipt.location?Object.freeze({name:receipt.location.name,address:receipt.location.address,maps:receipt.location.maps_url}):null,
-  pay:!live?'':receipt.payment_method==='at_clinic'?`${money(receipt.amount_due_paise)} · ${words.receipt.atClinic}`:`${money(receipt.amount_paise)} · ${words.receipt.online}`,
+  // paid at the clinic: "direct" under booking 2.0; "at_clinic" on a booking made before the clinic moved to it
+  pay:!live?'':['direct','at_clinic'].includes(receipt.payment_method)?`${money(receipt.amount_due_paise)} · ${words.receipt.atClinic}`:`${money(receipt.amount_paise)} · ${words.receipt.online}`,
   bring:state==='confirmed'?words.receipt.bring:''
  });
 }
+/**
+ * The kind of list of facts the package drew, by the name of its first row: "3" for a booking made
+ * under booking 2.0 (its list starts with the booking number), "2" for one made before the clinic
+ * moved to it. The stylesheet hides the two rows that say nothing new by their place in each kind.
+ */
+export function factsKind(label){return String(label??'').trim()==='Booking number'?'3':'2';}
 /** The paper-cut desk calendar: the one object of the booking screens. Decorative. */
 export const calendarObject=clinicObjects['desk-calendar'];

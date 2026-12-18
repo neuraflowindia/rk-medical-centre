@@ -1,22 +1,21 @@
 // The booking screens: the engine's three stages shown as three steps, then the appointment card.
 // Every booking decision stays in the sealed package's coordinator (useBooking); this file only
 // draws its state. Words and step rules live in booking-steps.mjs so they can be tested.
-import React, {useEffect, useId, useRef, useState, useSyncExternalStore} from 'react';
+import React, {useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {createUseBooking} from '../../appointment-system/browser/booking/index.mjs';
 import {productState} from '../clinic/product-state.mjs';
-import {dateRange} from '../../appointment-system/browser/display-formatting.mjs';
 import {ReceiptFields, BookingDetailsFields, DateField, VerificationFields} from './shared-fields.jsx';
 import './clinic-booking.css';
-import {bookingBrowser} from './browser.mjs';
+import {bookingBrowser, bookingSchedule, turnstileSiteKey, loadTurnstile, turnstileOptions} from './browser.mjs';
 import {paymentAvailable} from '../../appointment-system/browser/booking/index.mjs';
 import {bookingUnavailable} from '../site/pages/booking/booking.mjs';
 import {archPortrait} from '../site/parts/photo-figure/photo-figure.mjs';
 import {safeStorage} from '../site/lib/storage.mjs';
-import {words, STEPS, DETAIL_FIELDS, keepTogether as kt, serviceFor, doctorFor, usablePolicy, doctorChoices, sittingHours, dayTiles, dayBeyondTiles, dayLong,
-  slotGroups, waitsForAdmission, holdEdit, releaseEdits, screenFor, stepOneMissing, stepThreeMissing, askFor, mustChooseAgain, phoneCountry, detailProblems,
-  paymentOrder, confirmLabel, confirmHint, visitSummary, barLines, paymentNote, contactRows, appointmentCard, calendarObject,
+import {words, STEPS, DETAIL_FIELDS, keepTogether as kt, serviceFor, doctorFor, usablePolicy, doctorChoices, doctorSchedule, bookingWindow, dayTiles, dayBeyondTiles, dayLong,
+  openDayFor, dayIsOff, slotGroups, waitsForAdmission, holdEdit, releaseEdits, screenFor, stepOneMissing, stepThreeMissing, needsGuard, askFor, mustChooseAgain,
+  phoneCountry, detailProblems, factsKind, confirmLabel, confirmHint, visitSummary, barLines, paymentNote, contactRows, appointmentCard, calendarObject,
   readMark, withMark, draftRecord, saveDraft, loadDraft, clearDraft, flowStart, restoreNext, furthestStep, arrival, retreat, advanceMark, DRAFT_MINUTES,
   waitingView, visitLine, WAIT_GRACE, liftAboveBar, tidyPhone, tileMove, tileStop, readFault, askedDoctor, FIRST_TIMES, blockedWords,
   PDF_HELP_MS, PDF_CURSOR_GRACE_MS, PDF_STUCK_MS, PDF_BUTTON, PDF_BUSY, PDF_SENTENCE, pdfIdle, pdfPressed, pdfSeen, pdfTook, pdfLine, pdfHolding, pdfWaiting,
@@ -76,6 +75,11 @@ function PdfHelp({className, id, children}) {
   const [shown, setShown] = useState({line: '', waiting: false, covered: false, hold: false, slot: null});
   read.current = () => {
     const node = wrapper.current; if (!node) return;
+    // which kind of list the package drew (a booking made under booking 2.0, or one made before the move): the stylesheet hides two of its rows by their place
+    for (const list of node.querySelectorAll('dl.abs-receipt-facts')) {
+      const kind = factsKind(list.querySelector('dt')?.textContent);
+      if (list.getAttribute('data-facts') !== kind) list.setAttribute('data-facts', kind);
+    }
     const slot = node.querySelector('.abs-receipt-actions');
     if (slot !== row.current) { row.current = slot; help.current = pdfIdle; pressed.current = null; } // another booking's row: nothing was asked of it
     const buttons = slot ? [...slot.querySelectorAll('button')] : [], back = buttons.find(item => item.matches('.abs-lookup-back'));
@@ -99,7 +103,8 @@ function PdfHelp({className, id, children}) {
     const waiting = pdfWaiting(state);
     setShown(old => old.line === line && old.waiting === waiting && old.covered === covered && old.hold === hold && old.slot === slot ? old : {line, waiting, covered, hold, slot});
   };
-  useEffect(() => {
+  // (before the first paint, so the list of facts is marked before it is seen)
+  useLayoutEffect(() => {
     const watcher = new MutationObserver(() => read.current());
     watcher.observe(wrapper.current, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'disabled']});
     // a press anywhere else means the visitor has moved on: the cursor is theirs
@@ -133,6 +138,21 @@ function PdfHelp({className, id, children}) {
 }
 
 /** Icon and words; `calm` is for news that is not a fault. */
+/** The activity mark. Its dots breathe only while it is on screen (and the tab is shown, state.css). */
+function Pulse() {
+  const mark = useRef(null);
+  useEffect(() => {
+    const node = mark.current;
+    if (!node || typeof IntersectionObserver !== 'function') return undefined;
+    const watch = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) node.setAttribute('data-running', ''); else node.removeAttribute('data-running');
+    });
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+  return <span className="booking-pulse" aria-hidden="true" ref={mark}><i/><i/><i/></span>;
+}
+
 function Notice({calm = false, icon, role = 'alert', children}) {
   return <div className={classes('booking-notice', calm && 'booking-notice--calm')} role={role}>
     <Icon name={icon || (calm ? 'info' : 'alert')}/>{children}
@@ -243,6 +263,43 @@ function Field({id, label, optional = false, hint, error, children}) {
   </div>;
 }
 
+/**
+ * Cloudflare's check before a booking paid at the clinic, where booking 2.0 asks for it: on the last
+ * step, above the last press. The widget is "interaction-only": usually nothing shows and its answer
+ * arrives within a second or two; when Cloudflare wants a press, its box appears here. A token is
+ * used once: when the engine clears it (it refused the booking), Cloudflare is asked for a new one.
+ * If the check cannot load at all, the visitor is told so, with the numbers and a way to try again.
+ */
+function Guard({active, token, dispatch, asked, partRef}) {
+  const box = useRef(null), widget = useRef(null), had = useRef(false);
+  const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
+  const give = value => dispatch({type: 'details', name: 'turnstile_token', value});
+  useEffect(() => {
+    if (!active) return undefined;
+    if (!turnstileSiteKey) { setFailed(true); return undefined; }
+    let gone = false;
+    loadTurnstile().then(api => {
+      if (gone || !box.current) return;
+      widget.current = api.render(box.current, turnstileOptions({siteKey: turnstileSiteKey, onToken: give, onExpire: () => give(''),
+        onFail: () => { give(''); setFailed(true); }}));
+    }).catch(() => { if (!gone) setFailed(true); });
+    return () => {
+      gone = true;
+      if (widget.current !== null && widget.current !== undefined) { window.turnstile?.remove(widget.current); widget.current = null; }
+    };
+  }, [active, attempt]);
+  useEffect(() => {
+    if (token) { had.current = true; setFailed(false); return; }
+    if (had.current && widget.current !== null && widget.current !== undefined) { had.current = false; window.turnstile?.reset(widget.current); }
+  }, [token]);
+  if (!active) return null;
+  return <div className={classes('booking-guard', asked && 'is-asked')} ref={partRef}>
+    <div className="booking-guard__box" ref={box}/>
+    {failed && <Notice><p>{words.guard.failed}</p><ClinicContact bookingHelp/>
+      <button type="button" className="button button--second" onClick={() => { setFailed(false); setAttempt(count => count + 1); }}><span className="button__label">{words.guard.retry}</span></button></Notice>}
+  </div>;
+}
+
 /** The appointment card: the engine's receipt, as something to keep. */
 function AppointmentCard({receipt, titleRef, id}) {
   const card = appointmentCard(receipt);
@@ -297,6 +354,8 @@ function Booking({draft = {}}) {
   const initialService = useRef(boot.current.service);
   const flow = useBooking(initialService.current), {state: s, dispatch} = flow, id = useId();
   const product = useSyncExternalStore(productState.subscribe, productState.getSnapshot, productState.getServerSnapshot);
+  // the doctors' hours, leave and the clinic's closed days, as booking 2.0's public read gives them
+  const schedule = useSyncExternalStore(bookingSchedule.subscribe, bookingSchedule.get, bookingSchedule.get);
   const [step, setStep] = useState(boot.current.step);
   // The kept choices still being handed back to the engine after a refresh (null = none).
   const [restoring, setRestoring] = useState(boot.current.saved);
@@ -371,13 +430,19 @@ function Booking({draft = {}}) {
   };
 
   const shown = {service: held?.service ?? s.service, day: held?.day ?? s.day};
-  const hours = sittingHours(s.policy, shown.service);
-  const range = s.policy ? dateRange(s.policy) : null;
+  // The days a doctor can be seen: her weekly hours, her own window, her leave and the clinic's closed days.
+  const tilesFor = service => {
+    const doctor = doctorSchedule(s.policy, schedule, service), days = bookingWindow(s.policy, doctor);
+    return {doctor, days, tiles: days ? dayTiles({first: days.first, last: days.last, hours: doctor?.hours ?? null, off: doctor?.off, timezone: p.timezone}) : []};
+  };
+  const {doctor, days: range, tiles} = tilesFor(shown.service);
+  const hours = doctor?.hours ?? null;
   const choices = doctorChoices(s.policy);
-  const tiles = usable && range ? dayTiles({first: range.first_date, last: range.last_date, hours}) : [];
   const laterOpen = later || dayBeyondTiles(tiles, shown.day);
   const groups = usable ? slotGroups(s.slots, {timezone: p.timezone, hours, day: shown.day}) : [];
+  // the doctor's own way of being paid (set by the engine with the doctor); nothing to choose
   const methodAvailable = usable && paymentAvailable(s.policy, s.payment_method);
+  const guard = needsGuard(s);
   const summary = visitSummary({state: s, usable, chosen, shown: held || {}, methodAvailable});
   const missing = stepOneMissing({chosen, held, state: s, usable});
   // What the last press needs. Admission is not part of it: a press during a state check is kept (useHeldAction).
@@ -445,7 +510,7 @@ function Booking({draft = {}}) {
     if (!restoring) return;
     if (!flow.viewAvailable || s.credential || s.phase === 'blocked') { setRestoring(null); return; }
     if (!flow.available || held) return; // the engine reads a day's times only while booking is admitted
-    const next = restoreNext({saved: restoring, state: s, usable});
+    const next = restoreNext({saved: restoring, state: s, usable, window: range});
     for (const [name, value] of next.edits) dispatch({type: 'edit', name, value});
     if (!next.done) return;
     setRestoring(null);
@@ -495,7 +560,21 @@ function Booking({draft = {}}) {
   }, [step, screen === 'receipt', waitView, screen === 'unavailable']);
 
   const settle = useRef(false);
-  const chooseDoctor = service => { settle.current = !chosen; setChosen(true); setChanging(false); edit('service', service); };
+  // A doctor who cannot be seen on the day shown (her weekday off, her leave, a day the clinic is closed)
+  // is shown on her first day that can be chosen, so the times are there at once.
+  const chooseDoctor = service => {
+    settle.current = !chosen; setChosen(true); setChanging(false); edit('service', service);
+    const day = openDayFor(tilesFor(service).tiles, shown.day);
+    if (day !== shown.day) edit('day', day);
+  };
+  // The same for a doctor named in the address, once her days are known (not for choices brought back after a refresh).
+  const dayPlaced = useRef(!boot.current.chosen || !!boot.current.saved || boot.current.live);
+  useEffect(() => {
+    if (dayPlaced.current || restoring || !usable || !tiles.length || !canEdit) return;
+    dayPlaced.current = true;
+    const day = openDayFor(tiles, shown.day);
+    if (day !== shown.day) edit('day', day);
+  }, [restoring, usable, tiles.length, canEdit]);
   // The visitor has just chosen a doctor: where the first row of times would not be in sight above
   // the bar (short laptop screens), the days come to the top of the screen, so days and times are seen together.
   useEffect(() => {
@@ -624,7 +703,7 @@ function Booking({draft = {}}) {
     return <div className="clinic-booking clinic-booking--waiting" ref={root}>
       {screen === 'checking'
         ? <div className={classes('booking-panel', view !== 'stalled' && 'booking-panel--busy')} role="status" aria-busy={view !== 'stalled' ? 'true' : undefined} data-booking-wait={view}>
-          {view !== 'stalled' && <span className="booking-pulse" aria-hidden="true"><i/><i/><i/></span>}
+          {view !== 'stalled' && <Pulse/>}
           <h2 className="clinic-booking__title" ref={title} tabIndex={-1}>{words.waiting[view].title}</h2>
           {/* the engine's own sentence when it has one; otherwise what is happening */}
           <p className="booking-panel__text">{view === 'stalled' && s.error ? s.error : words.waiting[view].text}</p>
@@ -655,9 +734,8 @@ function Booking({draft = {}}) {
   // (when the engine re-reads the same day it keeps that day's times: they stay on screen meanwhile)
   const timesWaiting = !!held || s.slotsStatus === 'loading' && s.slots.length === 0;
   const noTimes = !timesWaiting && s.slotsStatus === 'ready' && s.slots.length === 0;
-  const methods = usable ? paymentOrder(p.payment_methods, method => paymentAvailable(s.policy, method)) : [];
-  // The tick box waits for the payment option (choosing one clears the tick in the engine); pressed before that, it points there.
-  const tickWaits = missingLast === 'payment' || missingLast === 'checking';
+  // The tick box waits while the engine re-reads the options or the times.
+  const tickWaits = missingLast === 'checking';
   // Flat until the step is complete, but never dead: a press shows what is missing (advance).
   const notReady = step === 1 ? !!missing : step === 3 ? !!missingLast && !sending : false;
   const dayStop = tileStop(tiles, shown.day);
@@ -720,7 +798,7 @@ function Booking({draft = {}}) {
                   <Icon name="calendar"/><span>{words.day.later}</span></button>
               </div>
               <div className="booking-days__later" id={id + 'later'} ref={laterBox} hidden={!laterOpen}>
-                <DateField label={words.day.dateField} value={shown.day} required min={range?.first_date} max={range?.last_date}
+                <DateField label={words.day.dateField} value={shown.day} required min={range?.first} max={range?.last}
                   available={flow.viewAvailable} disabled={disabled || optionsStale} onChange={value => edit('day', value)} theme="rk-date"/>
                 {/* the date box shows numerals only: the day in words, as on the tiles */}
                 {dayBeyondTiles(tiles, shown.day) && <p className="booking-days__chosen" role="status">{dayLong(shown.day)}</p>}
@@ -732,7 +810,7 @@ function Booking({draft = {}}) {
               {asked === 'time' && <Ask>{words.ask.time}</Ask>}
               {timesWaiting && <div className="slot-group"><p className="booking-wait" role="status">{words.time.checking}</p>
                 <div className="slot-group__pills" aria-hidden="true"><span className="time-pill__ghost"/><span className="time-pill__ghost"/><span className="time-pill__ghost"/></div></div>}
-              {noTimes && <Notice calm role="status"><p>{words.time.noneLeft(dayLong(shown.day))}</p><ClinicContact service={shown.service} bookingHelp/></Notice>}
+              {noTimes && <Notice calm role="status"><p>{(dayIsOff(tiles, shown.day) ? words.time.dayOff : words.time.noneLeft)(dayLong(shown.day))}</p><ClinicContact service={shown.service} bookingHelp/></Notice>}
               {!timesWaiting && !noTimes && s.slotsStatus !== 'error' && <div className="slot-choices__groups">
                 {groups.map(group => <div className="slot-group" key={group.id} role="group" aria-labelledby={id + group.id}>
                   <p className="slot-group__label" id={id + group.id}>{group.label}</p>
@@ -773,23 +851,20 @@ function Booking({draft = {}}) {
 
           {step === 3 && <>
             <VisitSummary summary={summary} id={id + 'visit-step'} onChange={() => backTo(1)} onDetails={() => backTo(2)}/>
-            <fieldset className={classes('payment-choices', asked === 'payment' && 'is-asked')} disabled={disabled || optionsStale} ref={node => { parts.current.payment = node; }}>
+            {/* how the visit is paid: the doctor's own way, said as a fact (booking 2.0 offers only the ways that are open) */}
+            {methodAvailable && <fieldset className="payment-choices" disabled={disabled || optionsStale}>
               <legend>{words.payment.legend}</legend>
-              {asked === 'payment' && <Ask>{words.ask.payment}</Ask>}
               <div className="payment-choices__list">
-                {methods.map(method => {
-                  const available = paymentAvailable(s.policy, method), selected = s.payment_method === method;
-                  return <label key={method} className={classes('payment-choice', selected && 'selected', !available && 'payment-unavailable')} data-booking-payment={method}>
-                    <input type="radio" className="visually-hidden" name={id + 'payment'} disabled={!available} checked={selected} onChange={() => edit('payment_method', method)}/>
-                    <span className="payment-choice__card"><span className="payment-choice__dot" aria-hidden="true"><Icon name="check"/></span>
-                      <span className="payment-choice__words"><span className="payment-choice__name">{words.payment[method]}</span>
-                        <span className="payment-choice__note">{paymentNote(method, {available, fee: summary.fee})}</span></span></span>
-                  </label>;
-                })}
+                <div className="payment-choice payment-choice--only selected" data-booking-payment={s.payment_method}>
+                  <span className="payment-choice__card"><span className="payment-choice__dot" aria-hidden="true"><Icon name="check"/></span>
+                    <span className="payment-choice__words"><span className="payment-choice__name">{words.payment[s.payment_method]}</span>
+                      <span className="payment-choice__note">{paymentNote(s.payment_method, {fee: summary.fee})}</span></span></span>
+                </div>
               </div>
-            </fieldset>
-            {s.payment_method && !methodAvailable && <p role="status" className="booking-pay-note">{words.payment.chosenUnavailable}</p>}
+            </fieldset>}
             <p className="booking-pay-note booking-pay-note--later">{words.payment.later}</p>
+            <Guard active={screen === 'form' && guard} token={s.details.turnstile_token} dispatch={dispatch} asked={asked === 'guard'}
+              partRef={node => { parts.current.guard = node; }}/>
           </>}
         </section>
 
@@ -807,7 +882,7 @@ function Booking({draft = {}}) {
           {step > 1 && <button type="button" className="text-link booking-bar__back" disabled={sending} onClick={() => backTo(step - 1)}><Icon name="left"/><span>{words.back}</span></button>}
           <button type="submit" className={classes('button button--main button--large booking-bar__main', notReady && 'is-not-ready', step === 3 && sending && 'is-busy')} data-booking-continue
             disabled={step === 2 && disabled} aria-busy={step === 3 && sending ? 'true' : undefined} aria-describedby={step === 3 ? id + 'last' : step === 1 && missing ? id + 'need' : undefined}>
-            <span className="button__label">{step === 3 ? confirmLabel({busy: sending, method: methodAvailable ? s.payment_method : '', offered: methods.filter(method => paymentAvailable(s.policy, method))}) : words.next}</span>
+            <span className="button__label">{step === 3 ? confirmLabel({busy: sending, method: s.payment_method}) : words.next}</span>
             {step < 3 && <Icon name="arrow"/>}
           </button>
         </div>}

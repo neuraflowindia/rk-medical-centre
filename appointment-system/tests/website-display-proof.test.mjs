@@ -14,7 +14,7 @@ async function fixture(run){
  const project={installation_id:'891d05ec-8ab2-4a87-b537-1c30f2b694b6',project_id:'display-fixture',environment:'test',
   origin:'https://practice.example.test',aliases:[],worker:{origin:'https://worker.example.test'},surfaces:[{path:'/',class:'general'}]};
  const manifest={version:1,installation_id:project.installation_id,public_paths:['/'],booking_paths:['/booking'],
-  backend_paths:['/studio','/studio/calendar','/enquiries-studio','/company'],
+  backend_paths:['/company/google-repair'],
   assets:{'/media/glucose-meter-studio.webp':'general','/company-studio-mark.svg':'general'}};
  writeFileSync(resolve(root,'appointment-settings/project.json'),JSON.stringify(project));
  writeFileSync(resolve(root,'dist/appointment-surface-manifest.json'),JSON.stringify(manifest));
@@ -37,9 +37,13 @@ test('display proof serves a declared studio-named general asset in both modes w
 
 test('display proof never serves backend path segments or proxies application reads',async()=>fixture(async proof=>{
  proof.setEnabled(true);
- for(const path of ['/studio','/studio/calendar','/enquiries-studio','/company','/company/booking-control','/api/contact/start','/api/checkout/status']){
+ for(const path of ['/company/google-repair','/api/plug/v1/plug.hello','/api/contact/start','/api/checkout/status']){
   const reply=await fetch(proof.origin+path);assert.equal(reply.status,503,path);
   assert.equal((await reply.json()).code,'isolated_display_proof_no_application');
+ }
+ // The old staff pages are gone (contract §22): without the room's address they are absent, never proxied.
+ for(const path of ['/studio','/studio/calendar','/enquiries-studio','/company','/company/booking-control']){
+  const reply=await fetch(proof.origin+path);assert.equal(reply.status,404,path);await reply.text();
  }
  const absent=await fetch(proof.origin+'/studio/unlisted');assert.equal(absent.status,404);await absent.text();
 }));

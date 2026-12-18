@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {headerTravel,bindSiteHeader,AWAY_AFTER,DOWN_TRAVEL,UP_TRAVEL} from '../../src/site/parts/site-header/site-header.behaviour.mjs';
-import {paintMotionToggle,noticeWords,detailsNoticeMarkup,privacyChoicesMarkup,linkPhones,bindSiteFooter} from '../../src/site/parts/site-footer/site-footer.behaviour.mjs';
+import {noticeWords,detailsNoticeMarkup,privacyChoicesMarkup,linkPhones,bindSiteFooter} from '../../src/site/parts/site-footer/site-footer.behaviour.mjs';
 import {paintOpenSign,bindOpenSigns} from '../../src/site/parts/open-sign/open-sign.behaviour.mjs';
 import {paintClosing,bindClosing} from '../../src/site/parts/closing/closing.behaviour.mjs';
 import {rowHolds,paintToday,bindHoursTable} from '../../src/site/parts/hours-table/hours-table.behaviour.mjs';
@@ -78,17 +78,13 @@ test('header wiring: the menu button opens the menu; scrolling hides and returns
  }finally{restore();done();}
 });
 
-test('the footer: Pause motion, "How your details are used" and the privacy choice',()=>{
+test('the footer: "How your details are used" and the privacy choice, and no motion control',()=>{
  const {app,services,context,chosen,$,done}=homePage();
  assert.equal($('.site-footer [data-privacy]'),null,'no choice is offered while nothing is measured');
  // the day measurement is switched on, the footer prints the link again (siteFooter with privacy: true)
  $('.site-footer__nav ul').innerHTML+='<li><button class="site-footer__link" type="button" data-privacy>Change privacy choices</button></li>';
  bindSiteFooter(app,context);
- const toggle=$('[data-motion-toggle]');
- assert.equal(toggle.getAttribute('aria-pressed'),'false');assert.equal(toggle.querySelector('[data-motion-label]').textContent,'Pause motion');
- toggle.click();
- assert.equal(services.motion.state(),'paused');assert.equal(toggle.getAttribute('aria-pressed'),'true');assert.equal(toggle.querySelector('[data-motion-label]').textContent,'Play motion');assert.equal(toggle.querySelector('use').getAttribute('href'),'#i-play');
- paintMotionToggle(toggle,'on');assert.equal(toggle.querySelector('use').getAttribute('href'),'#i-pause');
+ assert.equal($('[data-motion-toggle]'),null,'no motion control (rule 10.9)');assert.equal(services.motion.state(),'on');
  $('.site-footer [data-collection-notice]').click();
  assert.equal($('#reader-title').textContent,'How your details are used');assert.equal($('#reader-content').querySelectorAll('p').length,noticeWords().paragraphs.length+(noticeWords().more?1:0),'the way to the full notice is one more paragraph, when there is one');assert.ok($('#reader').open);
  $('.site-footer [data-privacy]').click();
@@ -96,7 +92,7 @@ test('the footer: Pause motion, "How your details are used" and the privacy choi
  $('#reader [data-privacy-accept]').click();assert.deepEqual(chosen,[false]);assert.equal($('#reader').open,false);
  const full=noticeWords({title:'How your details are used',summary:['What we take.','Who sees it.'],more:{label:'Read the full notice',href:'/contact#privacy-notice'}});
  assert.deepEqual(full.paragraphs,['What we take.','Who sees it.']);assert.match(detailsNoticeMarkup(full),/<p>Who sees it\.<\/p><p class="sheet__actions"><a class="text-link" href="\/contact#privacy-notice">/);
- assert.equal(noticeWords({summary:[]}).more,null);assert.match(privacyChoicesMarkup(),/data-privacy-accept>.*Close</);
+ assert.equal(noticeWords({summary:[]}).more,null);assert.deepEqual(noticeWords({summary:['Only this.']}),{title:'How your details are used',paragraphs:['Only this.'],more:null},'a summary without its own title or way on');assert.match(privacyChoicesMarkup(),/data-privacy-accept>.*Close</);
  // the clinic's numbers inside the notice dial; other digits and other numbers are left alone
  const dialled=detailsNoticeMarkup({title:'t',paragraphs:['Call 94150 49410 or 98386 55095 before 2026, not 12345 67890.'],more:null});
  assert.equal(dialled,'<p>Call <a class="sheet__tel" href="tel:+919415049410" aria-label="Call Dr.&nbsp;Sanjay Gupta at +91 94150&nbsp;49410">94150&nbsp;49410</a> or <a class="sheet__tel" href="tel:+919838655095" aria-label="Call Dr.&nbsp;Parul Gupta at +91 98386&nbsp;55095">98386&nbsp;55095</a> before 2026, not 12345&nbsp;67890.</p>');

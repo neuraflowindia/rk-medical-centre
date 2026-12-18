@@ -3,19 +3,15 @@
 The booking journal is authoritative. This adapter never sends invitations,
 creates conferencing, reads other calendars, or retries a create blindly.
 """
-from datetime import datetime, timezone
 import re
-from urllib.parse import quote, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httpx
-
+from .booking_format import format_3
 from .configuration import installation, label, project_id
-from .google_oauth import Access, resource_roles, resource_owners
-from .google_workspace import WorkspaceFailure, event_id, response_document
+from .google_workspace import WorkspaceFailure, event_id
+from .provider_calendar import ProviderCalendar
 from .receipt_view import timestamp
-from .request_budget import BudgetExpired, chunks, observe_provider, provider_timeout
 
 
 def calendar_resource(booking):
@@ -32,57 +28,11 @@ def calendar_resource(booking):
         raise WorkspaceFailure('google_calendar_binding_invalid') from None
 
 
-class InPersonCalendar:
+class InPersonCalendar(ProviderCalendar):
     def __init__(self, access, resource, *, transport=None):
-        if type(resource) is not str:
-            raise WorkspaceFailure('google_calendar_binding_invalid')
-        role = resource_roles().get(resource)
-        owner = resource_owners().get(role)
-        if (not resource.startswith('calendar_') or role is None or owner is None
-                or not isinstance(access, Access) or access.grant.role != role
-                or access.grant.email != owner or access.grant.resources != (resource,)
-                or access.expires_at <= datetime.now(timezone.utc)):
-            raise WorkspaceFailure('google_calendar_binding_invalid')
-        self.access, self.resource, self.owner, self.transport = access, resource, owner, transport
-        self.events = 'https://www.googleapis.com/calendar/v3/calendars/' + quote(owner, safe='') + '/events'
-
-    @observe_provider('google')
-    def request(self, method, url, *, body=None, headers=None, statuses=(200,)):
-        parsed = urlsplit(url)
-        event_url = re.fullmatch(re.escape(self.events) + r'/ab[a-f0-9]{64}', url)
-        if (parsed.scheme != 'https' or parsed.netloc != 'www.googleapis.com' or parsed.query or parsed.fragment
-                or method == 'POST' and (url != self.events or body is None or headers is not None)
-                or method in ('GET', 'DELETE') and (event_url is None or body is not None)
-                or method not in ('GET', 'POST', 'DELETE')
-                or method != 'DELETE' and headers is not None
-                or headers is not None and (set(headers) != {'If-Match'} or not isinstance(headers['If-Match'], str)
-                    or not 1 <= len(headers['If-Match']) <= 1024 or any(ord(c) < 32 for c in headers['If-Match']))):
-            raise WorkspaceFailure('google_endpoint_invalid')
-        if self.access.expires_at <= datetime.now(timezone.utc):
-            raise WorkspaceFailure('google_access_unavailable')
-        request_headers = dict(headers or {}, Authorization='Bearer ' + self.access.token, Accept='application/json')
-        try:
-            with httpx.Client(transport=self.transport, timeout=provider_timeout(8), trust_env=False,
-                              follow_redirects=False) as client:
-                with client.stream(method, url, params=None if method == 'GET' else {'sendUpdates': 'none'},
-                                   json=body, headers=request_headers) as response:
-                    if response.status_code not in statuses:
-                        raise WorkspaceFailure('google_service_unavailable', uncertain=method != 'GET')
-                    if response.status_code in (204, 404, 409, 410, 412):
-                        return response.status_code, None
-                    if response.headers.get('content-type', '').split(';')[0].strip() != 'application/json':
-                        raise WorkspaceFailure('google_response_invalid', uncertain=method != 'GET')
-                    data = bytearray()
-                    for chunk in chunks(response):
-                        data.extend(chunk)
-                        if len(data) > 262144:
-                            raise WorkspaceFailure('google_response_invalid', uncertain=method != 'GET')
-                    document = response_document(data)
-                    if not isinstance(document, dict):
-                        raise WorkspaceFailure('google_response_invalid', uncertain=method != 'GET')
-                    return response.status_code, document
-        except (BudgetExpired, httpx.HTTPError, ValueError, UnicodeError, RecursionError):
-            raise WorkspaceFailure('google_service_unavailable', uncertain=method != 'GET') from None
+        # Byte-identical requests: POST and DELETE carry only sendUpdates=none.
+        super().__init__(access, resource, post_params={'sendUpdates': 'none'},
+                         delete_params={'sendUpdates': 'none'}, transport=transport)
 
     def body(self, booking):
         if calendar_resource(booking) != self.resource:
@@ -99,10 +49,20 @@ class InPersonCalendar:
             identifier = event_id(booking['id'], booking['revision'])
         except (KeyError, TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
             raise WorkspaceFailure('google_calendar_binding_invalid') from None
+        summary, description = (label() + ' · Clinic appointment',
+                                'Appointment reference: ' + reference + '\nDetails stay in the clinic’s private appointment record.')
+        if format_3(booking):
+            # A format 3 visit (chunk 02, G1b; main agent's ruling on G1-5): any kind of business, so neutral words and
+            # the booking's own number; versions 1 and 2 keep the clinic's words.
+            number = booking.get('booking_number')
+            if type(number) is not str or not re.fullmatch(r'[1-9][0-9]{7}', number):
+                raise WorkspaceFailure('google_calendar_binding_invalid')
+            summary = label() + ' · Appointment ' + number
+            description = 'Appointment reference: ' + reference + '\nDetails stay in the private appointment record.'
         return {
             'id': identifier,
-            'summary': label() + ' · Clinic appointment',
-            'description': 'Appointment reference: ' + reference + '\nDetails stay in the clinic’s private appointment record.',
+            'summary': summary,
+            'description': description,
             'start': {'dateTime': start.isoformat(), 'timeZone': booking['practice_timezone']},
             'end': {'dateTime': end.isoformat(), 'timeZone': booking['practice_timezone']},
             'visibility': 'private', 'reminders': {'useDefault': False},

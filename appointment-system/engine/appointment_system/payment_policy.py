@@ -29,6 +29,7 @@ class Order(StrEnum):
 
 class Payment(StrEnum):
     DUE_AT_CLINIC = "due_at_clinic"
+    DUE_TO_PROVIDER = "due_to_provider"
     UNOBSERVED = "unobserved"
     PENDING = "pending"
     CAPTURED = "captured"
@@ -36,6 +37,11 @@ class Payment(StrEnum):
     REFUNDED = "refunded"
     PARTIALLY_REFUNDED = "partially_refunded"
     ATTENTION = "needs_attention"
+
+
+# Paid outside the website: at the clinic (version 2) or to her directly at the consultation (format 3,
+# spec S12). Neither has an order, a hold or anything to observe; both read the same from here on.
+DUE_OUTSIDE = (Payment.DUE_AT_CLINIC, Payment.DUE_TO_PROVIDER)
 
 
 class Resolution(StrEnum):
@@ -75,7 +81,7 @@ class CheckoutEvidence:
             raise ValueError("Ready order requires provider identity")
         if self.order not in (Order.NOT_ATTEMPTED, Order.NOT_REQUIRED) and self.order_attempted_at is None:
             raise ValueError("Attempt evidence required")
-        if ((self.order == Order.NOT_REQUIRED) != (self.payment == Payment.DUE_AT_CLINIC)
+        if ((self.order == Order.NOT_REQUIRED) != (self.payment in DUE_OUTSIDE)
                 or self.order == Order.NOT_REQUIRED and (
                     self.appointment not in (Appointment.CONFIRMED, Appointment.CANCELLED)
                     or self.resolution is not None)):
@@ -101,7 +107,7 @@ def customer_actions(evidence, now):
         # A new, separately acknowledged appointment may follow a conclusively
         # settled one. An unresolved/changed financial fact cannot release it.
         if (evidence.payment == Payment.CAPTURED and evidence.resolution == Resolution.CONFIRMED
-                or evidence.payment == Payment.DUE_AT_CLINIC):
+                or evidence.payment in DUE_OUTSIDE):
             actions.append("choose_new_time")
         return {"customer_message_code": "appointment_confirmed", "next_actions": actions}
     if (evidence.appointment == Appointment.REVIEW or

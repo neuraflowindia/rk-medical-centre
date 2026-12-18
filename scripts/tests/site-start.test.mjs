@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {start,boot as bootSite} from '../../src/site/runtime/start.mjs';
-import {MOTION_KEY} from '../../src/site/motion/motion.mjs';
 import {preferenceKey} from '../../src/clinic/visitor-preferences.mjs';
 import {renderPublicDocument} from '../../src/clinic/public-document.mjs';
 import {createPage,installGlobals,Event} from './support/mini-dom.mjs';
@@ -96,14 +95,11 @@ test('a browser that refuses site storage gets the whole site; choices hold whil
   assert.throws(()=>page.window.localStorage,/denied/,'the test browser really refuses storage');
   assert.equal(page.document.documentElement.getAttribute('data-motion'),'on');assert.ok($('#announce'),'start-up ran to its end');
   assert.equal(app.route(),'/');assert.equal($('#menu-links').querySelectorAll('.menu__link').length,5,'the dialogs are drawn');
-  // every control is bound: the motion control works and its choice is kept for this visit
-  const toggle=$('[data-motion-toggle]');assert.equal(toggle.getAttribute('aria-pressed'),'false');
-  toggle.click();assert.equal(page.document.documentElement.getAttribute('data-motion'),'paused');assert.equal(toggle.getAttribute('aria-pressed'),'true');
-  assert.equal(app.services.motion.state(),'paused');
+  // there is no motion control anywhere (rule 10.9); motion follows the device setting, page after page
+  assert.equal($('[data-motion-toggle]'),null);
   follow(page,$('.site-header__link[href="/treatment"]'));assert.equal(app.route(),'/treatment');
-  assert.equal(app.services.motion.state(),'paused','the choice is still held on the next page');assert.equal($('[data-motion-toggle]').getAttribute('aria-pressed'),'true');
-  // another tab cannot change it (there is no shared store), and the event does not throw
-  page.window.dispatchEvent(new Event('storage',{bubbles:false,key:MOTION_KEY}));assert.equal(app.services.motion.state(),'paused');
+  assert.equal(app.services.motion.state(),'on');assert.equal($('[data-motion-toggle]'),null);
+  page.window.dispatchEvent(new Event('storage',{bubbles:false,key:'rk-motion'}));assert.equal(app.services.motion.state(),'on','another tab\'s old motion choice changes nothing');
   // the privacy choice cannot be kept, and says so without throwing
   assert.equal(app.services.privacy.choose(false),null);
   $('[data-collection-notice]').click();assert.ok($('#reader').open,'the notice opens');$('#reader [data-close]').click();assert.ok(!$('#reader').open);
@@ -113,7 +109,7 @@ test('a browser that refuses site storage gets the whole site; choices hold whil
 test('where storage works, the choices are kept on the device',()=>{
  const {page,app,$,end}=boot();
  try{
-  $('[data-motion-toggle]').click();assert.equal(page.window.localStorage.getItem(MOTION_KEY),'paused');
+  assert.equal(page.window.localStorage.getItem('rk-motion'),null,'no motion choice is kept');
   const record=app.services.privacy.choose(false);assert.equal(record.measurement,false);assert.equal(JSON.parse(page.window.localStorage.getItem(preferenceKey)).measurement,false);
  }finally{end();}
 });

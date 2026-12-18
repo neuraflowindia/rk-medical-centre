@@ -54,6 +54,33 @@ def resource_owners():
     return OWNERS | {"doctor-"+resource: owner
         for resource, owner in installation().get("resource_calendars", {}).items()}
 
+CALENDAR_OF_PROVIDER = re.compile(r'calendar_([a-z0-9][a-z0-9-]{0,79})\Z')
+
+
+def provider_calendar_resource(provider):
+    """G7 (gains sections 8 and 13): a provider's calendar resource, `calendar_<id>`; for the legacy provider `default`
+    of a converted one-provider website, the website's own `calendar`. SQL provider_calendar_resource (065)."""
+    if type(provider) is not str or not provider:
+        raise GoogleFailure('google_resource_invalid')
+    return 'calendar' if provider == 'default' else 'calendar_' + provider
+
+
+def calendar_provider(resource, document):
+    """G7: the provider a calendar resource belongs to: the id of `calendar_<id>`; `default` for `calendar` only while
+    the saved format 3 `document` lists `default`; None otherwise. SQL calendar_provider (065), shared vectors
+    `tests/fixtures/format-3-gains/calendar-resource.json`."""
+    if type(resource) is not str:
+        return None
+    found = CALENDAR_OF_PROVIDER.fullmatch(resource)
+    if found:
+        return found.group(1)
+    providers = document.get('providers') if isinstance(document, dict) and document.get('version') == 3 else None
+    if resource == 'calendar' and type(providers) is list and any(
+            isinstance(item, dict) and item.get('id') == 'default' for item in providers):
+        return 'default'
+    return None
+
+
 def scopes_for_resource(resource):
     if resource in RESOURCE_SCOPES:
         return RESOURCE_SCOPES[resource]

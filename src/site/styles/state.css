@@ -9,9 +9,10 @@
   /* A dialog is open: the page behind does not scroll. */
   html.dialog-open { overflow: hidden; }
 
-  /* Motion paused (the footer control, or the device setting): nothing moves by itself. */
+  /* Motion still (the device asks for less, or scripts are off), or the tab is hidden: nothing moves by itself. */
   html[data-motion="paused"] *, html[data-motion="paused"] *::before, html[data-motion="paused"] *::after,
-  html:not([data-motion]) *, html:not([data-motion]) *::before, html:not([data-motion]) *::after {
+  html:not([data-motion]) *, html:not([data-motion]) *::before, html:not([data-motion]) *::after,
+  html[data-tab-hidden] *, html[data-tab-hidden] *::before, html[data-tab-hidden] *::after {
     animation-play-state: paused;
   }
   @media (prefers-reduced-motion: reduce) {

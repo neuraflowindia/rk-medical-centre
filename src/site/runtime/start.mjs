@@ -55,9 +55,9 @@ function begin({windowObject=window,documentObject=document,state=productState},
  const announce=words=>{announcer.textContent='';windowObject.requestAnimationFrame(()=>{announcer.textContent=String(words);});};
 
  const app=documentObject.querySelector('#app'),draft=createDraft(),scrolls=createScrollMemory();
- // The one store for what the visitor chooses on this device (motion, privacy). It never throws.
+ // The one store for what the visitor chooses on this device (privacy). It never throws.
  const storage=safeStorage(()=>windowObject.localStorage);
- const motion=createMotion({documentObject,windowObject,storage});
+ const motion=createMotion({documentObject,windowObject});
  stops.push(()=>motion.dispose());
  let route=first.path,intent=0;
  const booking=bindBookingState({state,displayAllowed,windowObject,documentObject,route:()=>route});
@@ -185,7 +185,7 @@ export function boot({windowObject=window,documentObject=document,begin:run=star
   if(!root.hasAttribute('data-js'))root.setAttribute('data-js','');
   return site;
  }catch(error){
-  root.removeAttribute('data-js');root.removeAttribute('data-motion');
+  root.removeAttribute('data-js');root.removeAttribute('data-motion');root.removeAttribute('data-tab-hidden');
   if(typeof windowObject.reportError==='function')windowObject.reportError(error);
   else windowObject.console?.error?.(error);
   return null;

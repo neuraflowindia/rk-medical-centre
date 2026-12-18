@@ -108,11 +108,14 @@ class ClinicMail(TestCase):
         self.assertIn('private studio',text)
 
     def test_moved_and_contact_corrected_notices_describe_only_the_saved_change(self):
-        for kind,text in (('rescheduled','Your appointment has been moved'),('contact_corrected','has updated the contact details')):
+        # Changed behaviour (RD-49, chunk 02 plan section 28): the outcome only, never who made the change.
+        for kind,text in (('rescheduled','Your appointment is now on '),
+                          ('contact_corrected',"This appointment's messages now come to this email address.")):
             job=self.job();job['payload'].update(change_kind=kind,payment_method='online',amount_due_paise=0)
             result=render_message(job)['text']
             self.assertIn(text,result)
             self.assertNotIn('A paid appointment is confirmed',result)
+            for word in ('has updated','moved','rescheduled','changed'):self.assertNotIn(word,result)
         job=self.job();job['id']='not-a-uuid'
         with self.assertRaises(EmailFailure):render_message(job)
 

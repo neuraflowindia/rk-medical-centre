@@ -11,7 +11,8 @@ export function createBookingDetailsPDF({controller,product,brand,loadPDF,contac
  const mark=()=>({sequence,id:controller.getSnapshot().receipt?.request_id,epoch:product.getSnapshot().activation_epoch});
  const same=m=>alive && m.sequence===sequence && m.id===controller.getSnapshot().receipt?.request_id
   && m.epoch===product.getSnapshot().activation_epoch;
- function revoke(){if(url)urls.revokeObjectURL(url);url=null;clearTimeout(expiry);expiry=null;emit({pdfURL:null,filename:null});}
+ // The ready line names the links, so it goes with them (expiry, a change, leaving); the same button makes the PDF again.
+ function revoke(){if(url)urls.revokeObjectURL(url);url=null;clearTimeout(expiry);expiry=null;emit({pdfURL:null,filename:null,message:''});}
  function observe(){
   if(!allowed() || prepared && prepared.facts!==pdfFacts(controller.getSnapshot().receipt||{})){
    sequence++;abort?.abort();abort=null;prepared=null;revoke();emit({busy:false});

@@ -1,147 +1,86 @@
 {
-  "version": 1,
-  "installation_id": "526b57e7-3932-4ee1-9799-3071fd03210a",
-  "project_id": "rk-medical-centre",
-  "label": "R. K. Medical Centre",
-  "environment": "production",
-  "origin": "https://www.rkmedicalcentre.com",
   "aliases": [
     "https://rkmedicalcentre.com"
   ],
   "database_targets": {
-    "web": {
-      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
+    "backup": {
       "database": "neondb",
-      "role": "rk_booking_web",
+      "host": "ep-falling-river-aoyydz1e.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": false,
       "port": 5432,
-      "pooling": true
-    },
-    "staff": {
-      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
-      "database": "neondb",
-      "role": "rk_booking_staff",
-      "port": 5432,
-      "pooling": true
-    },
-    "worker": {
-      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
-      "database": "neondb",
-      "role": "rk_booking_worker",
-      "port": 5432,
-      "pooling": true
+      "role": "rk_booking_backup"
     },
     "company": {
+      "database": "neondb",
       "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
-      "database": "neondb",
-      "role": "rk_booking_company",
+      "pooling": true,
       "port": 5432,
-      "pooling": true
-    },
-    "backup": {
-      "host": "ep-falling-river-aoyydz1e.c-2.ap-southeast-1.aws.neon.tech",
-      "database": "neondb",
-      "role": "rk_booking_backup",
-      "port": 5432,
-      "pooling": false
-    },
-    "maintenance": {
-      "host": "ep-falling-river-aoyydz1e.c-2.ap-southeast-1.aws.neon.tech",
-      "database": "neondb",
-      "role": "rk_booking_maintenance",
-      "port": 5432,
-      "pooling": false
+      "role": "rk_booking_company"
     },
     "journal": {
-      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
       "database": "neondb",
-      "role": "rk_booking_journal",
+      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": true,
       "port": 5432,
-      "pooling": true
+      "role": "rk_booking_journal"
+    },
+    "maintenance": {
+      "database": "neondb",
+      "host": "ep-falling-river-aoyydz1e.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": false,
+      "port": 5432,
+      "role": "rk_booking_maintenance"
     },
     "migration": {
-      "host": "ep-falling-river-aoyydz1e.c-2.ap-southeast-1.aws.neon.tech",
       "database": "neondb",
-      "role": "neondb_owner",
+      "host": "ep-falling-river-aoyydz1e.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": false,
       "port": 5432,
-      "pooling": false
+      "role": "neondb_owner"
+    },
+    "provider": {
+      "database": "neondb",
+      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": true,
+      "port": 5432,
+      "role": "rk_booking_provider"
+    },
+    "staff": {
+      "database": "neondb",
+      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": true,
+      "port": 5432,
+      "role": "rk_booking_staff"
+    },
+    "web": {
+      "database": "neondb",
+      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": true,
+      "port": 5432,
+      "role": "rk_booking_web"
+    },
+    "worker": {
+      "database": "neondb",
+      "host": "ep-falling-river-aoyydz1e-pooler.c-2.ap-southeast-1.aws.neon.tech",
+      "pooling": true,
+      "port": 5432,
+      "role": "rk_booking_worker"
     }
   },
+  "environment": "production",
+  "installation_id": "526b57e7-3932-4ee1-9799-3071fd03210a",
+  "label": "R. K. Medical Centre",
+  "origin": "https://www.rkmedicalcentre.com",
   "owners": {
-    "client_email": "drsanjayguptamd@gmail.com",
-    "agency_email": "neuraflowindia@gmail.com"
+    "client_email": "drsanjayguptamd@gmail.com"
   },
-  "resource_notifications": {
-    "dr-sanjay-gupta": "drsanjayguptamd@gmail.com",
-    "dr-parul-gupta": "dr.parulgupta23@gmail.com"
-  },
-  "schedule_management": [
-    "agency"
-  ],
-  "sender": {
-    "name": "R. K. Medical Centre",
-    "email": "bookings@mail.rkmedicalcentre.com",
-    "reply_to": "drsanjayguptamd@gmail.com"
-  },
+  "project_id": "rk-medical-centre",
   "providers": {
-    "payment": "razorpay",
     "calendar": "internal",
     "email": "resend",
+    "payment": "razorpay",
     "sms": null
   },
-  "worker": {
-    "name": "rk-medical-centre-production",
-    "origin": "https://rk-medical-centre-production.neuraflowindia.workers.dev"
-  },
-  "surfaces": [
-    {
-      "path": "/",
-      "class": "general"
-    },
-    {
-      "path": "/treatment",
-      "class": "general"
-    },
-    {
-      "path": "/about-clinic",
-      "class": "general"
-    },
-    {
-      "path": "/meet-doctor",
-      "class": "general"
-    },
-    {
-      "path": "/dr-sanjay-gupta",
-      "class": "general"
-    },
-    {
-      "path": "/dr-parul-gupta",
-      "class": "general"
-    },
-    {
-      "path": "/contact",
-      "class": "enquiry"
-    },
-    {
-      "path": "/booking",
-      "class": "booking"
-    },
-    {
-      "path": "/booking-details",
-      "class": "booking"
-    },
-    {
-      "path": "/booking-help",
-      "class": "booking"
-    },
-    {
-      "path": "/studio",
-      "class": "booking"
-    },
-    {
-      "path": "/company",
-      "class": "company"
-    }
-  ],
   "public_contacts": [
     {
       "label": "Dr. Sanjay Gupta",
@@ -153,7 +92,63 @@
     }
   ],
   "resource_calendars": {
-    "dr-sanjay-gupta": "drsanjayguptamd@gmail.com",
-    "dr-parul-gupta": "dr.parulgupta23@gmail.com"
+    "dr-parul-gupta": "dr.parulgupta23@gmail.com",
+    "dr-sanjay-gupta": "drsanjayguptamd@gmail.com"
+  },
+  "resource_notifications": {
+    "dr-parul-gupta": "dr.parulgupta23@gmail.com",
+    "dr-sanjay-gupta": "drsanjayguptamd@gmail.com"
+  },
+  "sender": {
+    "email": "bookings@mail.rkmedicalcentre.com",
+    "name": "R. K. Medical Centre",
+    "reply_to": "drsanjayguptamd@gmail.com"
+  },
+  "surfaces": [
+    {
+      "class": "general",
+      "path": "/"
+    },
+    {
+      "class": "general",
+      "path": "/treatment"
+    },
+    {
+      "class": "general",
+      "path": "/about-clinic"
+    },
+    {
+      "class": "general",
+      "path": "/meet-doctor"
+    },
+    {
+      "class": "general",
+      "path": "/dr-sanjay-gupta"
+    },
+    {
+      "class": "general",
+      "path": "/dr-parul-gupta"
+    },
+    {
+      "class": "enquiry",
+      "path": "/contact"
+    },
+    {
+      "class": "booking",
+      "path": "/booking"
+    },
+    {
+      "class": "booking",
+      "path": "/booking-details"
+    },
+    {
+      "class": "booking",
+      "path": "/booking-help"
+    }
+  ],
+  "version": 1,
+  "worker": {
+    "name": "rk-medical-centre-production",
+    "origin": "https://rk-medical-centre-production.neuraflowindia.workers.dev"
   }
 }

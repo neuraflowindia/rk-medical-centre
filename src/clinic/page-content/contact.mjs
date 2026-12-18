@@ -206,7 +206,7 @@ export const messageForm=Object.freeze({
 
 // STAND-IN — replace with the clinic's confirmed fact
 // How long the clinic keeps messages and booking records.
-export const retentionPeriod='We keep your details only for as long as they are needed for your care and as the law requires.';
+export const retentionPeriod='We keep a booking’s personal details (the patient’s name, phone number, email address and note for the doctor) for one year after the appointment, then remove them; for a cancelled booking, the year counts from the time it was booked for. Records of how your details were handled, such as which emails were sent and when, are also kept for one year, as Indian law asks.';
 
 // STAND-IN — replace with the clinic's confirmed fact
 // How quickly the clinic answers a question or complaint about personal details (the law's outer limit is 90 days).
@@ -243,7 +243,7 @@ export const privacyNotice=Object.freeze({
   // The row's own name: the sheet above it already carries "How your details are used" as a link.
   open:'Privacy notice',
   openNote:'How the clinic uses your details, in full',
-  updated:'Last updated November 2026',
+  updated:'Last updated December 2026',
   sections:Object.freeze([
    Object.freeze({
     heading:'Who is responsible',
@@ -263,7 +263,7 @@ export const privacyNotice=Object.freeze({
      // True of this site's engine (its request limits read the caller's address and store only a keyed
      // digest of it, never the address itself) and of any web server (the request itself carries both).
      'As with any website, the servers that run this one also receive your device’s internet address and basic technical details, such as the kind of browser, when you open a page or send a form. The message and booking service uses the address only to limit misuse, and keeps it only in a scrambled form.',
-     'This website does not measure your visits or show advertising. All it keeps on your own device are your choices here (privacy and motion), a private reference to a message or booking of yours, and, while you are filling in a booking, what you have chosen and typed so far: the doctor, day, time and payment choice, and the name, phone number, email address and note. That unfinished booking stays only in the browser tab you are using, so that going back or refreshing does not lose your work. It is removed as soon as the booking is sent, is not used after 30 minutes, and goes when you close the tab.'
+     'This website does not measure your visits or show advertising. All it keeps on your own device are your privacy choice here, a private reference to a message or booking of yours, and, while you are filling in a booking, what you have chosen and typed so far: the doctor, day and time, and the name, phone number, email address and note. That unfinished booking stays only in the browser tab you are using, so that going back or refreshing does not lose your work. It is removed as soon as the booking is sent, is not used after 30 minutes, and goes when you close the tab.'
     ])
    }),
    Object.freeze({
@@ -275,7 +275,7 @@ export const privacyNotice=Object.freeze({
    }),
    Object.freeze({
     heading:'How long we keep them',
-    paragraphs:Object.freeze([`${retentionPeriod} The law asks clinics to keep some records for a set time, so those may stay even after you ask us to delete the rest.`])
+    paragraphs:Object.freeze([`${retentionPeriod} A message you send us is kept for as long as we need it to answer you, and for at least that year. The law asks clinics to keep some records for a set time, such as a booking’s number, doctor, date and fee, so those may stay even after you ask us to delete the rest.`])
    }),
    Object.freeze({
     heading:'Your choices',

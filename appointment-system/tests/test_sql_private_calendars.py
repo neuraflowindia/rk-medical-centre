@@ -1,26 +1,30 @@
-"""Committed isolated two-doctor calendars: journal, authority and recovery."""
+"""Committed isolated two-doctor calendars: journal, authority and recovery.
+
+Chunk 03 (073, plan section 8; build map row V-4, lane V): the two doctors are the format 3 clinic's providers
+(`test_resource_booking.clinic_3`), paid at the visit unless a check turns one online; version 2's clinic left with 073.
+"""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from uuid import uuid4
-from datetime import datetime
 from appointment_system.google_oauth import RESOURCE_SCOPES, FILE_SCOPE
 from appointment_system.google_workspace import event_id
-from appointment_system.company_auth import password_hash
 from appointment_system.serialization import fingerprint
 from tools.checks.sql_target import literal
-from .test_resource_booking import ResourceFixture, resource_business
-from .test_sql_staff import CLIENT, ORIGIN
-from .test_sql_company import CompanyFixture
+from .test_resource_booking import ClinicFixture, DOCTORS
+from types import SimpleNamespace
+from .plug_fixtures import lease
+from .sql_settings_v3 import WEB as WEB_LOGIN
 from .sql_store import IsolatedStore
 from .test_google_resources import WEB
 from .test_in_person_calendar import CALENDARS
 
-class PrivateCalendarSQL(ResourceFixture):
+class PrivateCalendarSQL(ClinicFixture):
     def setUp(self):
         super().setUp()
-        self.spec['appointment_changes']='staff_discretion';self.set_policy(self.spec)
         self.db.sql('TRUNCATE appointment_system.google_workbooks,appointment_system.google_resources,appointment_system.google_resource_grants CASCADE;')
         self.db.scalar("SELECT appointment_system.provision_login('abs_worker','worker');")
+        # The studio's old staff login, still made, so the checks can prove it reaches nothing (as StaffV3Fixture).
+        self.db.scalar("SELECT appointment_system.provision_login('abs_staff','staff');")
         # Fixture bootstrap supplies previously approved doctor notification facts.
         self.db.sql('UPDATE appointment_system.installation SET specification=specification||'+literal({'resource_notifications':CALENDARS})+'::jsonb;')
         self.before=self.db.value('SELECT specification FROM appointment_system.installation WHERE singleton;')
@@ -47,9 +51,6 @@ class PrivateCalendarSQL(ResourceFixture):
     def claim(self):return self.worker.claim_google_delivery('calendar')
     def finish_calendar(self,job,state='done',meet=None):
         return self.worker.finish_google_delivery(job,state,event_id(job['booking_id'],job['booking_revision']) if state=='done' and job['kind']=='booking_calendar' else None,meet,None,15)
-    def claimed_clinic(self):
-        saved=self.clinic();saved['claim']=self.db.scalar('SELECT id::text FROM appointment_system.slot_claims WHERE booking_id='+literal(saved['booking'])+';')
-        return saved
     def test_private_map_cutover_is_owner_only_closed_and_expected_profile_bound(self):
         for flags in ('enabled=true,requested_enabled=false','enabled=false,requested_enabled=true'):
             self.db.sql('UPDATE appointment_system.control_product_state SET '+flags+';')
@@ -64,10 +65,13 @@ class PrivateCalendarSQL(ResourceFixture):
         self.db.sql('UPDATE appointment_system.control_product_state SET enabled=false,requested_enabled=false;')
         for mapping in ({},None,{'first':CALENDARS['second']},{'unknown':CALENDARS['first']}, {'first':CALENDARS['first']}):
             with self.subTest(mapping=mapping),self.assertRaisesRegex(AssertionError,'calendar mappings'):self.apply_map(mapping)
-        for spec in (self.spec|{'meeting':'google_meet'},self.spec|{'resources':self.spec['resources'][:1]}):
-            self.assertEqual(self.db.scalar('SELECT appointment_system.resource_calendar_map_valid('+literal(self.before|{'resource_calendars':CALENDARS})+'::jsonb,'+literal(spec)+'::jsonb);'),'f')
+        # Removing a mapped doctor from the document invalidates the map. Changed behaviour (format 3; version 2's
+        # in-person-only rule left with 073): a format 3 map names providers under any meeting kind
+        # (`test_sql_meet_v3.MapSQL.test_the_map_names_providers_of_any_status_and_any_meeting_kind`).
+        removed=self.document|{'providers':self.document['providers'][:1],'services':self.document['services'][:1]}
+        self.assertEqual(self.db.scalar('SELECT appointment_system.resource_calendar_map_valid('+literal(self.before|{'resource_calendars':CALENDARS})+'::jsonb,'+literal(removed)+'::jsonb);'),'f')
         with self.assertRaisesRegex(AssertionError,'identity cannot be replaced'):
-            self.db.value('SELECT appointment_system.configure_installation('+literal(self.before)+'::jsonb,'+literal(self.spec)+'::jsonb,false);')
+            self.db.value('SELECT appointment_system.configure_installation('+literal(self.before)+'::jsonb,'+literal(self.document)+'::jsonb,false);')
     def test_first_map_backfills_confirmed_visits_and_append_preserves_existing_grant_and_job(self):
         # Reconstruct only the synthetic pre-040 installation state.
         self.db.sql("UPDATE appointment_system.installation SET specification=specification-'resource_calendars';")
@@ -98,7 +102,8 @@ class PrivateCalendarSQL(ResourceFixture):
             row=self.db.value('SELECT to_jsonb(g) FROM appointment_system.google_resource_grants g WHERE id='+literal(one if resource=='first' else two)+';')
             self.assertEqual(row['owner_role'],'doctor-'+resource)
             self.assertEqual(row['resources'],['calendar_'+resource]);self.assertEqual(row['owner_email'],CALENDARS[resource])
-            with self.assertRaisesRegex(AssertionError,'resource access denied'):self.staff.claim_google_resource_refresh('calendar_'+resource)
+            # The studio's old staff login reaches nothing since 064 (security review L3).
+            with self.assertRaisesRegex(AssertionError,'permission denied'):IsolatedStore(self.db,'abs_staff').claim_google_resource_refresh('calendar_'+resource)
         saved=self.worker.claim_google_resource_refresh('calendar_first');self.assertEqual(saved['grant_id'],one)
         self.assertTrue(self.worker.finish_google_resource_refresh(saved,'synthetic-new-encrypted-grant'*10,None,saved['scopes'],None))
         self.assertIsNotNone(self.worker.claim_google_resource_refresh('calendar_second'))
@@ -116,8 +121,8 @@ class PrivateCalendarSQL(ResourceFixture):
         self.assertEqual(self.worker.claim_google_resource_refresh('calendar_first'),{'code':'google_reconnect_required'})
         self.assertEqual(self.db.scalar('SELECT id::text FROM appointment_system.google_resource_grants;'),identifier)
     def test_same_time_two_doctors_create_two_frozen_jobs_without_meet_or_extra_mail(self):
-        drafts=[self.draft(service_id=r,payment_method='at_clinic') for r in ('first','second')]
-        with ThreadPoolExecutor(2) as pool:results=list(pool.map(self.reserve,drafts))
+        drafts=[self.visit(r) for r in DOCTORS]
+        with ThreadPoolExecutor(2) as pool:results=list(pool.map(self.direct,drafts))
         self.assertEqual([r['code'] for r in results],['reserved','reserved'])
         jobs=self.calendar_jobs();self.assertEqual(len(jobs),2)
         self.assertEqual({j['payload']['resource_id'] for j in jobs},{'first','second'})
@@ -129,31 +134,36 @@ class PrivateCalendarSQL(ResourceFixture):
         from appointment_system.backup.database import INVARIANTS
         self.assertTrue(all(n==0 for n in self.db.value(INVARIANTS).values()))
     def test_online_payment_confirmation_also_enqueues_calendar_only_after_capture(self):
-        saved=self.booking(service_id='first',payment_method='online');self.assertEqual(self.calendar_jobs(),[])
-        self.assertEqual(self.start_order(saved),'t');self.assertEqual(self.record_order(saved),'ready')
-        self.assertEqual(self.capture(saved,amount=80000),'confirmed');self.assertEqual(len(self.calendar_jobs()),1)
+        self.go_online('first')
+        draft=self.visit();saved=self.reserve(draft);self.assertEqual(saved['code'],'reserved');self.assertEqual(self.calendar_jobs(),[])
+        pair=literal(draft['context'])+','+literal(saved['booking_id'])
+        self.assertEqual(self.db.scalar('SELECT appointment_system.start_order_creation('+pair+');',role=WEB_LOGIN),'t')
+        self.assertEqual(self.db.scalar('SELECT appointment_system.record_order_creation('+pair+",'SyntheticMerchant','test','fixture','order_synthetic');",role=WEB_LOGIN),'ready')
+        self.assertEqual(self.db.scalar('SELECT appointment_system.observe_payment('+pair+",'SyntheticMerchant','test','fixture','pay_synthetic',"
+                                        "'order_synthetic','"+'a'*64+"','captured',60000,'INR',0,true);",role=WEB_LOGIN),'confirmed')
+        self.assertEqual(len(self.calendar_jobs()),1)
         self.assertTrue(self.finish_calendar(self.claim()));self.assertEqual(self.db.scalar('SELECT count(*) FROM appointment_system.meeting_events;'),'0')
     def test_move_keeps_old_snapshot_and_cancel_cleans_the_matching_revisions(self):
-        saved=self.claimed_clinic();old=deepcopy(self.calendar_jobs()[0]['payload'])
+        saved=self.clinic();old=deepcopy(self.calendar_jobs()[0]['payload'])
         self.assertTrue(self.finish_calendar(self.claim()))
         result=self.move(saved,self.starts[2]);self.assertEqual(result['code'],'rescheduled')
         jobs=self.calendar_jobs();self.assertEqual([(j['booking_revision'],j['kind']) for j in jobs],[(1,'booking_calendar'),(1,'booking_cancelled'),(2,'booking_calendar')])
         self.assertEqual(jobs[1]['payload'],old);self.assertEqual(jobs[2]['payload']['starts_at'],self.db.value('SELECT to_jsonb(starts_at) FROM appointment_system.bookings;'))
         for _ in range(2):self.assertTrue(self.finish_calendar(self.claim()))
-        result=self.staff.studio_appointment_cancel(self.session,CLIENT,ORIGIN,uuid4(),saved['claim'],2,'Synthetic doctor cancellation')
+        result=self.cancel(saved,revision=2,reason='Synthetic doctor cancellation')
         self.assertEqual(result['code'],'cancelled');self.assertEqual(self.calendar_jobs()[-1]['kind'],'booking_cancelled')
         self.assertTrue(self.finish_calendar(self.claim()))
         self.assertEqual(self.db.scalar('SELECT count(*) FROM appointment_system.meeting_events;'),'0')
     def test_past_appointment_staff_correction_keeps_required_reason_and_history(self):
-        saved=self.claimed_clinic();self.assertTrue(self.finish_calendar(self.claim()))
+        saved=self.clinic();self.assertTrue(self.finish_calendar(self.claim()))
         self.db.sql("UPDATE appointment_system.bookings SET starts_at=clock_timestamp()-interval '2 days',ends_at=clock_timestamp()-interval '2 days'+interval '20 minutes' WHERE id="+literal(saved['booking'])+';')
         self.db.sql('UPDATE appointment_system.slot_claims SET starts_at=(SELECT starts_at FROM appointment_system.bookings),ends_at=(SELECT ends_at FROM appointment_system.bookings);')
-        result=self.staff.studio_appointment_cancel(self.session,CLIENT,ORIGIN,uuid4(),saved['claim'],1,'Synthetic past correction')
+        result=self.cancel(saved,reason='Synthetic past correction')
         self.assertEqual(result['code'],'cancelled');self.assertEqual(len(self.calendar_jobs()),2)
         self.assertEqual(self.db.scalar('SELECT reason FROM appointment_system.staff_appointment_actions;'),'Synthetic past correction')
     def test_late_create_after_cleanup_requeues_durable_delete_and_stale_finish_cannot_win(self):
-        saved=self.claimed_clinic();create=self.claim()
-        result=self.staff.studio_appointment_cancel(self.session,CLIENT,ORIGIN,uuid4(),saved['claim'],1,'Synthetic late writer')
+        saved=self.clinic();create=self.claim()
+        result=self.cancel(saved,reason='Synthetic late writer')
         self.assertEqual(result['code'],'cancelled')
         cleanup=self.claim();self.assertEqual(cleanup['kind'],'booking_cancelled');self.assertTrue(self.finish_calendar(cleanup))
         self.assertTrue(self.finish_calendar(create))
@@ -172,16 +182,17 @@ class PrivateCalendarSQL(ResourceFixture):
         self.config()
         # Company credentials are synthetic and prepared before the map-bearing fixture;
         # the actual start/consume/stage/finish functions remain the production functions.
-        declared=self.db.value('SELECT specification FROM appointment_system.installation WHERE singleton;')
-        company=CompanyFixture();company.db=self.db;company.declared=declared
-        company.hash=password_hash('Synthetic company password for tests')
-        self.db.sql('TRUNCATE appointment_system.company_login_attempts CASCADE;TRUNCATE appointment_system.control_company_sessions;')
-        self.db.scalar("SELECT appointment_system.provision_company_password('company.owner',"+literal(company.hash)+');')
-        company.token=uuid4().hex*2;company.csrf=uuid4().hex*2
-        self.assertTrue(company.finish(company.begin(),True))
+        # 2.0: the company session is the master's lease (contract §9.1), made directly as the plug leaves it.
+        self.db.sql('TRUNCATE appointment_system.control_company_sessions;'
+                    'UPDATE appointment_system.plug_state SET shut=false,shut_at=NULL,shut_by=NULL,shut_reason=NULL,restored_at=NULL;')
+        company=SimpleNamespace();company.token,company.csrf,_,_=lease(self.db,role='master')
         actor=IsolatedStore(self.db,'abs_company');attempt,grant=uuid4(),uuid4();state,browser=uuid4().hex*2,uuid4().hex*2
-        context=actor._call('SELECT appointment_system.start_resource_consent(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-            ('company',company.token,company.csrf,WEB,attempt,'calendar_first',state,browser,'encrypted-attempt'*20,grant,WEB))
+        # 2.0: a company consent starts from a one-time connect link its session issued (063; the plug's google.connect_link).
+        link,access=uuid4(),uuid4().hex*2
+        self.assertIsNotNone(actor._call('SELECT appointment_system.issue_resource_connect_link(%s,%s,%s,%s,%s,%s,%s)',
+            (company.token,company.csrf,link,'calendar_first','Synthetic doctor calendar',access,uuid4().hex*2)))
+        context=actor._call('SELECT appointment_system.start_connect_resource_consent(%s,%s,%s,%s,%s,%s,%s,%s)',
+            (link,access,attempt,state,browser,'encrypted-attempt'*20,grant,WEB))
         self.assertIsNotNone(context)
         consumed=actor._call('SELECT appointment_system.consume_resource_consent(%s,%s,%s)',('company',state,browser));self.assertEqual(consumed['resource'],'calendar_first')
         from psycopg.types.json import Jsonb
@@ -193,6 +204,6 @@ class PrivateCalendarSQL(ResourceFixture):
         self.assertEqual({item['resource'] for item in saved},{'calendar_first','calendar_second'})
         self.assertIsNone(actor._call('SELECT appointment_system.issue_resource_owner_link(%s,%s,%s,%s,%s,%s,%s,%s)',
             (company.token,company.csrf,uuid4(),'calendar_first',uuid4(),'Synthetic unsupported repair',uuid4().hex*2,uuid4().hex*2)))
-        with self.assertRaisesRegex(AssertionError,'resource authority denied'):
-            self.staff._call('SELECT appointment_system.start_resource_consent(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+        with self.assertRaisesRegex(AssertionError,'permission denied'):
+            IsolatedStore(self.db,'abs_staff')._call('SELECT appointment_system.start_resource_consent(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                 ('staff',self.session,None,WEB,uuid4(),'calendar_first',state,browser,'encrypted-attempt'*20,uuid4(),WEB))

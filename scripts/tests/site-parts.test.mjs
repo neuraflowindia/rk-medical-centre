@@ -156,7 +156,7 @@ test('the footer is complete in both states and names each doctor with number an
   assert.match(footer,/<li class="site-footer__item--wide" data-needs-script><button class="site-footer__link" type="button" aria-haspopup="dialog" data-collection-notice>/);
   assert.doesNotMatch(footer,/data-privacy\b/,'no privacy choice is offered while nothing is measured');
   assert.match(siteFooter(ctx,{privacy:true}),/<li class="site-footer__item--wide" data-needs-script><button class="site-footer__link" type="button" aria-haspopup="dialog" data-privacy>Change privacy choices<\/button><\/li>/);
-  assert.match(footer,/aria-pressed="false" data-motion-toggle data-needs-script>.*Pause motion/);
+  assert.doesNotMatch(footer,/data-motion-toggle|aria-pressed|Pause|motion/i,'no control that pauses or slows motion (rule 10.9)');
   assert.match(footer,/© 2026 R\.&nbsp;K\. Medical Centre/);
  }
  assert.match(siteFooter({...on,path:'/contact'}),/href="\/contact" aria-current="page"/);

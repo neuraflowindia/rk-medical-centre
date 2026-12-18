@@ -1,6 +1,7 @@
 // The booking steps' words and decisions (src/booking/booking-steps.mjs), tested against the
-// booking engine itself: the sealed package's own coordinator is run on the preview's stand-in
-// answers, so every rule is checked on states the engine really produces.
+// booking engine itself: booking 2.0's own coordinator is run on a stand-in that answers in its
+// settings format 3 shapes with the clinic's settings (support/format-3-clinic.mjs), so every rule
+// is checked on states the engine really produces.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
@@ -12,11 +13,13 @@ import {createBookingController} from '../../appointment-system/browser/booking/
 import {createReceiptStore} from '../../appointment-system/browser/booking/credentials.mjs';
 import {paymentAvailable} from '../../appointment-system/browser/booking/experience-contract.mjs';
 import {RequestError} from '../../appointment-system/browser/transport.mjs';
-import {dateRange} from '../../appointment-system/browser/display-formatting.mjs';
-import {createStubs,readSettings} from '../dev-preview.mjs';
-import {words,STEPS,DETAIL_FIELDS,DAY_TILES,SESSIONS,SESSION_SPLIT,keepTogether,serviceFor,doctorFor,doctorChoice,usablePolicy,doctorChoices,sittingHours,
+import {createBookingAPI} from '../../appointment-system/browser/booking/protocol.mjs';
+import {readSettings} from '../dev-preview.mjs';
+import {createFormat3Clinic,clinicRead,REVISION} from './support/format-3-clinic.mjs';
+import {words,STEPS,DETAIL_FIELDS,DAY_TILES,SESSIONS,SESSION_SPLIT,keepTogether,serviceFor,doctorFor,doctorChoice,usablePolicy,doctorChoices,
+ readSchedule,doctorSchedule,bookingWindow,dayStart,dayClosed,openDayFor,dayIsOff,needsGuard,factsKind,
  addDays,weekdayOf,dayLong,dayShort,dayTiles,dayBeyondTiles,clinicMinutes,sessionsOn,slotGroups,waitsForAdmission,holdEdit,releaseEdits,screenFor,
- stepOneMissing,stepThreeMissing,askFor,mustChooseAgain,validPhone,tidyPhone,phoneCountry,detailProblems,paymentOrder,confirmLabel,confirmHint,visitSummary,barLines,
+ stepOneMissing,stepThreeMissing,askFor,mustChooseAgain,validPhone,tidyPhone,phoneCountry,detailProblems,confirmLabel,confirmHint,visitSummary,barLines,
  tileMove,tileStop,readFault,askedDoctor,
  PDF_HELP_MS,PDF_CURSOR_GRACE_MS,PDF_STUCK_MS,PDF_BUTTON,PDF_BUSY,PDF_SENTENCE,pdfIdle,pdfPressed,pdfSeen,pdfTook,pdfLine,pdfHolding,pdfWaiting,pdfKeepsCursor,
  paymentNote,contactRows,receiptDoctor,appointmentCard,calendarObject,HISTORY_MARK,DRAFT_KEY,DRAFT_MINUTES,DRAFT_DETAILS,readMark,withMark,draftRecord,parseDraft,
@@ -28,26 +31,31 @@ const MONDAY='2026-11-16',SUNDAY='2026-11-22';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const everyString=value=>typeof value==='string'?[value]:typeof value==='function'?[String(value('x','y','z'))]:value&&typeof value==='object'?Object.values(value).flatMap(everyString):[];
 
-/** The engine's coordinator on the preview's answers. `admitted` can be switched to play the booking-state check. */
-async function engine({initialService='dr-sanjay-gupta'}={}){
- const stubs=createStubs({settings,clock:()=>NOW}),asked=[];
- const api=async(path,{body}={})=>{
+/**
+ * Booking 2.0's coordinator over the format 3 stand-in, through the package's own request layer (it
+ * folds the policy answer and the read it carries). `check` plays the booking-state check.
+ */
+async function engine({initialService='dr-sanjay-gupta',...arranged}={}){
+ const stubs=createFormat3Clinic({settings,now:()=>NOW,...arranged}),asked=[];
+ const fetcher=async(path,init={})=>{
   const [pathname,search='']=path.split('?');asked.push(path);
-  const reply=stubs.answer({method:body===undefined?'GET':'POST',path:pathname,search:search?'?'+search:'',booking:'on',contact:'open',body});
-  const data=JSON.parse(reply.body);
-  if(reply.status!==200)throw new RequestError(data.code,{status:reply.status});
-  return data;
+  const reply=stubs.answer({method:init.method||'GET',path:pathname,search:search?'?'+search:'',body:init.body===undefined?undefined:JSON.parse(init.body)});
+  return new Response(JSON.stringify(reply.body),{status:reply.status,headers:{'content-type':'application/json'}});
  };
+ const api=createBookingAPI({fetcher,language:'en'});
  const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
  const listeners=new Set();
  let snapshot={enabled:true,verified:true,checking:false,activation_epoch:stubs.epoch,foreground_revision:0};
  const product={getSnapshot:()=>snapshot,subscribe:listener=>{listeners.add(listener);return()=>listeners.delete(listener);}};
  const controller=createBookingController({api,receipts:createReceiptStore({installation_id:'11111111-2222-4333-8444-555555555555',environment:'test'}),storage:()=>storage,
-  product,payment:{load:async()=>{},open:()=>{}},initialService,clock:()=>NOW,interval:()=>1,clearInterval:()=>{},documentObject:{visibilityState:'visible'}});
- controller.start();await tick();
+  product,payment:{load:async()=>{},open:()=>{}},initialService,clock:()=>NOW,interval:()=>1,clearInterval:()=>{},documentObject:{visibilityState:'visible'},environment:'test'});
+ controller.start();for(let turn=0;turn<6;turn++)await tick();
  const check=checking=>{snapshot={...snapshot,verified:!checking,checking};for(const listener of [...listeners])listener();};
- return {controller,state:()=>controller.getSnapshot(),asked,check};
+ const schedule=readSchedule(stubs.read);
+ return {controller,state:()=>controller.getSnapshot(),asked,check,schedule,stubs};
 }
+/** What the last press needs from the visitor besides the tick: Cloudflare's answer (the stand-in takes any). */
+const guarded=controller=>controller.details('turnstile_token','synthetic-token');
 
 test('the words are complete, warm and typed with proper marks; the three steps are the engine\'s three stages',()=>{
  const all=everyString(words);
@@ -68,10 +76,16 @@ test('the words are complete, warm and typed with proper marks; the three steps 
  // one title and one tag for each state the engine's receipt can be in
  const states=['confirmed','held','expired','cancelled','payment_review'];
  assert.deepEqual(Object.keys(words.receipt.titles).sort(),[...states].sort());assert.deepEqual(Object.keys(words.receipt.tags).sort(),[...states].sort());
- for(const method of settings.payment_methods)assert.ok(words.payment[method]&&words.confirm[method],`words for paying ${method}`);
- assert.equal(words.payment.unavailable,'Temporarily unavailable','the engine\'s own words for a method it cannot offer');
+ // words for each of booking 2.0's two ways of being paid, and none for choosing between them
+ for(const route of ['direct','online'])assert.ok(words.payment[route]&&words.confirm[route]&&words.summary[route],`words for paying ${route}`);
+ for(const gone of ['unavailable','chosenUnavailable','at_clinic','atClinicNote'])assert.equal(Object.hasOwn(words.payment,gone),false,gone);
+ assert.equal(Object.hasOwn(words.ask,'payment'),false);assert.equal(Object.hasOwn(words.confirm,'payFirst'),false);
  assert.equal(words.time.noneLeft('Tuesday 17 November'),'No starting times are left on Tuesday 17 November. Choose another day, or call the clinic.');
- assert.equal(words.payment.atClinicNote('₹800'),'₹800 when you arrive.');
+ assert.equal(words.time.dayOff('Tuesday 17 November'),'No appointments on Tuesday 17 November. Choose another day, or call the clinic.');
+ assert.equal(words.payment.directNote('₹800'),'₹800 when you arrive.');
+ // Cloudflare's check: said as a short wait, and, if it cannot load, what to do
+ assert.match(words.confirm.guard,/safety check/);assert.match(words.guard.failed,/call the clinic/);assert.equal(words.guard.retry,'Try the check again');
+ for(const text of everyString(words))assert.doesNotMatch(text,/\b(preview|demo|test|coming soon|placeholder)\b/i,text);
 });
 
 test('short pairs stay on one line',()=>{
@@ -100,23 +114,53 @@ test('doctors: the engine\'s services become the two doctor cards, each in its o
  // a service the clinic has switched off is not offered
  const off=structuredClone(state().policy);off.policy.services[1].enabled=false;
  assert.deepEqual(doctorChoices(off).map(card=>card.id),['sanjay']);
- // a policy that is not a visit in person cannot be drawn by these steps
- for(const change of [{version:1},{meeting:'google_meet'},{display_duration:true}]){
+ // a policy that is not booking 2.0's (a version 2 one, between the move's steps) or not a visit in person cannot be drawn by these steps
+ for(const change of [{version:2},{version:1},{meeting:'google_meet'},{display_duration:true}]){
   const other=structuredClone(state().policy);Object.assign(other.policy,change);
-  assert.equal(usablePolicy(other),false);assert.deepEqual(doctorChoices(other),[]);assert.equal(sittingHours(other,'dr-sanjay-gupta'),null);
+  assert.equal(usablePolicy(other),false);assert.deepEqual(doctorChoices(other),[]);assert.equal(bookingWindow(other),null);
  }
  assert.equal(usablePolicy(null),false);assert.equal(usablePolicy({}),false);
- assert.equal(sittingHours(state().policy,'dr-sanjay-gupta').length,13,'six days of two sessions and Sunday morning');
- assert.equal(sittingHours(state().policy,'nobody'),null);
 });
 
-test('days: fourteen tiles from the clinic\'s today; a day outside the window or without sitting hours is flat',async()=>{
- const {state}=await engine(),range=dateRange(state().policy),hours=sittingHours(state().policy,'dr-sanjay-gupta');
- assert.equal(range.first_date,MONDAY);
+test('each doctor\'s hours, window, leave and the clinic\'s closed days come from booking 2.0\'s public read',async()=>{
+ const {state,schedule}=await engine();
+ assert.equal(schedule.revision,REVISION);assert.equal(state().policy.quote_version,REVISION,'the policy and the facts are of the same read');
+ assert.deepEqual(Object.keys(schedule.providers),['dr-sanjay-gupta','dr-parul-gupta']);
+ const sanjay=doctorSchedule(state().policy,schedule,'dr-sanjay-gupta');
+ assert.equal(sanjay.hours.length,13,'six days of two sessions and Sunday morning');
+ assert.deepEqual(sanjay.hours[0],{weekday:0,start:'10:00',end:'13:20'},'the converter moves each window\'s end later by her service length');
+ assert.equal(sanjay.horizon,31,'booking 2.0 counts today as the first of her days');assert.deepEqual(sanjay.off,[]);
+ assert.deepEqual(bookingWindow(state().policy,sanjay),{first:MONDAY,last:'2026-12-16'},'today and the next thirty days, as before the move');
+ assert.deepEqual(bookingWindow(state().policy),{first:MONDAY,last:'2026-12-16'},'without her schedule: the website\'s window');
+ assert.deepEqual(bookingWindow(state().policy,{horizon:3}),{first:MONDAY,last:'2026-11-18'});
+ assert.equal(doctorSchedule(state().policy,schedule,'nobody'),null);assert.equal(doctorSchedule(state().policy,null,'dr-sanjay-gupta'),null);
+ assert.equal(doctorSchedule(null,schedule,'dr-sanjay-gupta'),null);
+ // facts of another version of the read than the engine's policy are not used
+ assert.equal(doctorSchedule({...state().policy,quote_version:'e'.repeat(64)},schedule,'dr-sanjay-gupta'),null);
+ // her leave and the clinic's closed days are both hers to keep off
+ const away=[{starts_at:'2026-11-17T18:30:00Z',ends_at:'2026-11-19T18:30:00Z'}],closed=[{starts_at:'2026-11-23T18:30:00Z',ends_at:'2026-11-24T18:30:00Z',names:{en:'Guru Nanak Jayanti'}}];
+ const read=clinicRead(settings,{away:{'dr-sanjay-gupta':away},closed,horizon:{'dr-parul-gupta':null}});
+ const facts=readSchedule(read);
+ assert.deepEqual(doctorSchedule(state().policy,facts,'dr-sanjay-gupta').off,[...away,{starts_at:closed[0].starts_at,ends_at:closed[0].ends_at}]);
+ assert.equal(doctorSchedule(state().policy,facts,'dr-parul-gupta').horizon,31,'no window of her own: the website\'s');
+ // a read the page cannot use gives no facts (then no day is ruled out by them)
+ const broken=change=>readSchedule({...structuredClone(read),...change});
+ for(const change of [{contract:2},{revision:'x'},{providers:null},{site:{...read.site,horizon_days:0}},{site:{...read.site,closed:[{starts_at:'soon'}]}},
+  {site:{...read.site,closed:'none'}},{site:null},{providers:[{id:7,hours:[]}]},{providers:[{id:'a',hours:[{weekday:7,start:'10:00',end:'12:00'}]}]},
+  {providers:[{id:'a',hours:[{weekday:1,start:'25:00',end:'12:00'}]}]},{providers:[{id:'a',hours:[],timing:{horizon_days:400}}]},
+  {providers:[{id:'a',hours:[],away:[{starts_at:'2026-11-19T18:30:00Z',ends_at:'2026-11-17T18:30:00Z'}]}]},{providers:[{id:'a',hours:[],away:{}}]},{providers:[null]}])
+  assert.equal(broken(change),null,JSON.stringify(change).slice(0,80));
+ for(const value of [null,undefined,'read',7])assert.equal(readSchedule(value),null);
+ assert.deepEqual(readSchedule({...read,providers:[{id:'a',hours:[]}]}).providers.a,{hours:[],horizon:null,away:[]},'no timing and no leave');
+});
+
+test('days: fourteen tiles from the clinic\'s today; a day outside the window, without sitting hours, on leave or closed is flat',async()=>{
+ const {state,schedule}=await engine(),doctor=doctorSchedule(state().policy,schedule,'dr-sanjay-gupta'),range=bookingWindow(state().policy,doctor),hours=doctor.hours;
+ assert.equal(range.first,MONDAY);
  assert.equal(addDays(MONDAY,6),SUNDAY);assert.equal(addDays('2026-12-31',1),'2027-01-01');assert.equal(addDays(MONDAY,-1),'2026-11-15');
  assert.equal(weekdayOf(MONDAY),0);assert.equal(weekdayOf(SUNDAY),6);
  assert.equal(dayLong(MONDAY),'Monday 16 November');assert.equal(dayShort(SUNDAY),'Sun 22 Nov');assert.equal(dayLong(''),'');assert.equal(dayShort('soon'),'');
- const tiles=dayTiles({first:range.first_date,last:range.last_date,hours});
+ const tiles=dayTiles({first:range.first,last:range.last,hours});
  assert.equal(tiles.length,DAY_TILES);assert.equal(DAY_TILES,14);
  assert.deepEqual([tiles[0].iso,tiles[0].label,tiles[0].number,tiles[0].month,tiles[0].spoken],[MONDAY,'Today','16','Nov','Monday 16 November']);
  assert.deepEqual(tiles.slice(1,7).map(tile=>tile.label),['Tue','Wed','Thu','Fri','Sat','Sun']);
@@ -125,7 +169,22 @@ test('days: fourteen tiles from the clinic\'s today; a day outside the window or
  assert.deepEqual(dayTiles({first:MONDAY,last:'2026-11-18',hours}).map(tile=>tile.available).slice(0,5),[true,true,true,false,false]);
  // a doctor who does not sit on Sundays
  const noSunday=hours.filter(window=>window.weekday!==6);
- assert.deepEqual(dayTiles({first:MONDAY,last:range.last_date,hours:noSunday}).filter(tile=>!tile.available).map(tile=>tile.iso),[SUNDAY,'2026-11-29']);
+ assert.deepEqual(dayTiles({first:MONDAY,last:range.last,hours:noSunday}).filter(tile=>!tile.available).map(tile=>tile.iso),[SUNDAY,'2026-11-29']);
+ // leave and closed days, whole days on the clinic's clock; leave for part of a day leaves the day open
+ assert.equal(dayStart(MONDAY),Date.parse('2026-11-15T18:30:00Z'));assert.equal(dayStart(MONDAY,'UTC'),Date.parse('2026-11-16T00:00:00Z'));
+ assert.equal(dayStart('2026-03-29','Europe/London'),Date.parse('2026-03-29T00:00:00Z'),'a day on which the clocks change');
+ assert.equal(dayStart('2026-03-30','Europe/London'),Date.parse('2026-03-29T23:00:00Z'));
+ const off=[{starts_at:'2026-11-17T18:30:00Z',ends_at:'2026-11-19T18:30:00Z'},{starts_at:'2026-11-23T04:30:00Z',ends_at:'2026-11-23T08:30:00Z'}];
+ assert.equal(dayClosed('2026-11-18',off),true);assert.equal(dayClosed('2026-11-19',off),true);assert.equal(dayClosed('2026-11-17',off),false);
+ assert.equal(dayClosed('2026-11-23',off),false,'a morning off');assert.equal(dayClosed('2026-11-18',[]),false);assert.equal(dayClosed('soon',off),false);
+ const away=dayTiles({first:MONDAY,last:range.last,hours,off});
+ assert.deepEqual(away.filter(tile=>!tile.available).map(tile=>tile.iso),['2026-11-18','2026-11-19']);
+ assert.equal(dayIsOff(away,'2026-11-18'),true);assert.equal(dayIsOff(away,MONDAY),false);assert.equal(dayIsOff(away,'2026-12-10'),false,'beyond the tiles: not said');
+ // a doctor chosen while the day shown is one she cannot be seen on: her first day that can be chosen
+ assert.equal(openDayFor(away,'2026-11-18'),'2026-11-20');assert.equal(openDayFor(away,MONDAY),MONDAY);assert.equal(openDayFor(away,'2026-12-10'),'2026-12-10');
+ assert.equal(openDayFor([],'2026-11-18'),'2026-11-18');
+ assert.equal(openDayFor(dayTiles({first:MONDAY,last:range.last,hours,off:[{starts_at:'2026-11-21T18:30:00Z',ends_at:'2026-12-01T18:30:00Z'}]}),'2026-11-28'),MONDAY,'no day follows: her first');
+ const none=dayTiles({first:MONDAY,last:MONDAY,hours:[]});assert.equal(openDayFor(none,MONDAY),MONDAY,'no day can be chosen: the day stays');
  // hours not known: no day is ruled out; no first day: no tiles
  assert.ok(dayTiles({first:MONDAY}).every(tile=>tile.available));assert.deepEqual(dayTiles({first:''}),[]);assert.deepEqual(dayTiles(),[]);
  assert.equal(dayTiles({first:MONDAY,count:3}).length,3);
@@ -133,7 +192,7 @@ test('days: fourteen tiles from the clinic\'s today; a day outside the window or
 });
 
 test('starting times: the clinic\'s two sessions, with a sentence where a session has none',async()=>{
- const {controller,state}=await engine(),hours=sittingHours(state().policy,'dr-sanjay-gupta');
+ const {controller,state,schedule}=await engine(),hours=doctorSchedule(state().policy,schedule,'dr-sanjay-gupta').hours;
  assert.deepEqual(SESSIONS,['morning','evening']);assert.equal(SESSION_SPLIT,900);
  assert.equal(clinicMinutes('2026-11-16T04:30:00Z'),600);assert.equal(clinicMinutes('2026-11-16T15:00:00Z'),1230);assert.equal(clinicMinutes('2026-11-16T04:30:00Z','UTC'),270);
  assert.deepEqual(sessionsOn(hours,MONDAY),{morning:true,evening:true});assert.deepEqual(sessionsOn(hours,SUNDAY),{morning:true,evening:false});
@@ -159,15 +218,18 @@ test('starting times: the clinic\'s two sessions, with a sentence where a sessio
 
 test('a change of doctor or day made during the booking-state check is held, then handed over in order',async()=>{
  assert.equal(waitsForAdmission('service'),true);assert.equal(waitsForAdmission('day'),true);
- for(const name of ['slot','payment_method','questions'])assert.equal(waitsForAdmission(name),false);
+ for(const name of ['slot','questions','meeting'])assert.equal(waitsForAdmission(name),false);
  let held=holdEdit(null,'day','2026-11-18');held=holdEdit(held,'service','dr-parul-gupta');held=holdEdit(held,'day','2026-11-19');
  assert.deepEqual(releaseEdits(held),[['service','dr-parul-gupta'],['day','2026-11-19']]);
  assert.deepEqual(releaseEdits(null),[]);assert.deepEqual(releaseEdits(holdEdit(null,'day',SUNDAY)),[['day',SUNDAY]]);
- // Why it is held: told about a new day while the check is running, the engine keeps the old day's times on screen.
+ // Told about a new day while the check is running, booking 2.0's engine clears the old day's times and owes the
+ // new day's read until the check ends (its chunk 07, F-N1); the page's own hold keeps the doctor and day on screen meanwhile.
  const stale=await engine();
- const mondayTimes=stale.state().slots.map(slot=>slot.starts_at);
  stale.check(true);stale.controller.edit('day','2026-11-18');await tick();
- assert.equal(stale.state().day,'2026-11-18');assert.deepEqual(stale.state().slots.map(slot=>slot.starts_at),mondayTimes,'the engine did not read the new day');
+ assert.equal(stale.state().day,'2026-11-18');assert.deepEqual(stale.state().slots,[]);assert.equal(stale.state().slotsStatus,'loading');
+ assert.ok(!stale.asked.some(path=>path.includes('day=2026-11-18')),'nothing is read during the check');
+ stale.check(false);await tick();await tick();
+ assert.ok(stale.state().slots.length>0&&stale.state().slots.every(slot=>slot.starts_at.startsWith('2026-11-18')),'the owed read is made once the check ends');
  // Handed over after the check, the same change brings that day's own times.
  const kept=await engine();
  kept.check(true);const waiting=holdEdit(null,'day','2026-11-18');kept.check(false);
@@ -232,14 +294,12 @@ test('details: only what a visitor can put right at once is caught',()=>{
 });
 
 test('the last button always names what the press will do, and the line under the tick box says what it waits for',()=>{
- assert.equal(confirmLabel({method:'at_clinic'}),'Confirm appointment');assert.equal(confirmLabel({method:'online'}),'Continue to payment');
- // nothing chosen yet: the first option that can be chosen names the button, so its words never change under the finger
- assert.equal(confirmLabel({method:'',offered:['at_clinic']}),'Confirm appointment');assert.equal(confirmLabel({offered:['online','at_clinic']}),'Continue to payment');
- assert.equal(confirmLabel(),'Confirm appointment');assert.equal(confirmLabel({method:'cheque',offered:['barter']}),'Confirm appointment');
- assert.equal(confirmLabel({busy:true,method:'at_clinic'}),'Saving your appointment…');
+ assert.equal(confirmLabel({method:'direct'}),'Confirm appointment');assert.equal(confirmLabel({method:'online'}),'Continue to payment');
+ assert.equal(confirmLabel(),'Confirm appointment');assert.equal(confirmLabel({method:'cheque'}),'Confirm appointment');
+ assert.equal(confirmLabel({busy:true,method:'direct'}),'Saving your appointment…');
  assert.equal(confirmHint({missing:''}),'This books your visit straight away.');assert.equal(confirmHint(),'This books your visit straight away.');
  assert.equal(confirmHint({missing:'tick'}),'Tick the box to confirm.');
- assert.equal(confirmHint({missing:'payment'}),'Choose a payment option first.');
+ assert.equal(confirmHint({missing:'guard'}),'Running a quick safety check…');
  assert.equal(confirmHint({missing:'checking'}),'Checking the latest times…');
 });
 
@@ -249,25 +309,28 @@ test('the last step: what is still missing, in the order a visitor meets it',asy
  const missing=(extra={})=>stepThreeMissing({usable,state:state(),methodAvailable:!!state().payment_method&&available(state().payment_method),...extra});
  assert.equal(missing(),'checking','no starting time: nothing can be confirmed');
  controller.edit('slot',state().slots[0]);
- assert.equal(missing(),'payment','the engine starts with no payment option chosen');
- // a tick made before the payment option is chosen is cleared by the engine when the option is chosen: the box waits
- controller.acknowledge(true);assert.equal(state().ack,true);
- controller.edit('payment_method','at_clinic');assert.equal(state().ack,false);
+ // the way to pay is the doctor's own, set by the engine with the doctor: nothing to choose (one press fewer than before the move)
+ assert.equal(state().payment_method,'direct');assert.equal(available('direct'),true);assert.equal(available('online'),false);
+ assert.deepEqual(state().policy.policy.payment_methods,['direct'],'the clinic is paid at the clinic only today');
  assert.equal(missing(),'tick');
- controller.acknowledge(true);assert.equal(missing(),'');
+ controller.acknowledge(true);
+ // booking 2.0 asks for Cloudflare's check before a booking paid at the clinic (the clinic does not check phones with a code)
+ assert.equal(needsGuard(state()),true);assert.equal(missing(),'guard');
+ guarded(controller);assert.equal(state().ack,true,'Cloudflare\'s answer clears nothing the visitor did');assert.equal(missing(),'');
+ assert.equal(needsGuard({...state(),payment_method:'online'}),false);
+ assert.equal(needsGuard({...state(),policy:{...state().policy,policy:{...state().policy.policy,phone_code:true}}}),false,'with the phone code, the code proves the phone');
+ assert.equal(needsGuard(null),false);
+ assert.equal(stepThreeMissing({usable,state:{...state(),details:{...state().details,turnstile_token:''}},methodAvailable:true}),'guard');
  // a change of doctor or day that is being held, stale options, an option the engine cannot offer
  assert.equal(missing({held:{day:SUNDAY}}),'checking');
  assert.equal(stepThreeMissing({usable,state:{...state(),policyFresh:false},methodAvailable:true}),'checking');
  assert.equal(stepThreeMissing({usable,state:{...state(),slotsFresh:false},methodAvailable:true}),'checking');
  assert.equal(stepThreeMissing({usable,state:{...state(),quote:null},methodAvailable:true}),'checking');
  assert.equal(stepThreeMissing({usable:false,state:state(),methodAvailable:true}),'checking');
- assert.equal(stepThreeMissing({usable,state:{...state(),payment_method:'online'},methodAvailable:false}),'payment');
- assert.equal(stepThreeMissing({usable,state:state()}),'payment','availability must be said');
- // the options are listed with the ones that can be chosen first, otherwise in the engine's order
- assert.deepEqual(settings.payment_methods,['online','at_clinic']);
- assert.deepEqual(paymentOrder(state().policy.policy.payment_methods,available),['at_clinic','online']);
- assert.deepEqual(paymentOrder(['online','at_clinic'],()=>true),['online','at_clinic']);assert.deepEqual(paymentOrder(['online','at_clinic'],()=>false),['online','at_clinic']);
- assert.deepEqual(paymentOrder(undefined,()=>true),[]);
+ // no way to pay this doctor now (the engine then does not offer her): nothing to point at, the page waits for the engine
+ assert.equal(stepThreeMissing({usable,state:{...state(),payment_method:'online'},methodAvailable:false}),'checking');
+ assert.equal(stepThreeMissing({usable,state:{...state(),payment_method:''},methodAvailable:true}),'checking');
+ assert.equal(stepThreeMissing({usable,state:state()}),'checking','availability must be said');
 });
 
 test('a main button pressed too early points at the one thing that is missing',()=>{
@@ -276,10 +339,10 @@ test('a main button pressed too early points at the one thing that is missing',(
  assert.equal(askFor({step:1,missing:'time',timesShown:false}),'day','no time can be chosen on the day shown: another day is the way on');
  assert.equal(askFor({step:1,missing:'checking'}),'','nothing to point at while the engine reads');
  assert.equal(askFor({step:1,missing:''}),'');
- assert.equal(askFor({step:3,missing:'payment'}),'payment');assert.equal(askFor({step:3,missing:'tick'}),'tick');
+ assert.equal(askFor({step:3,missing:'guard'}),'guard');assert.equal(askFor({step:3,missing:'tick'}),'tick');assert.equal(askFor({step:3,missing:'payment'}),'');
  assert.equal(askFor({step:3,missing:'checking'}),'');assert.equal(askFor({step:3,missing:''}),'');
  assert.equal(askFor({step:2,missing:'time'}),'','step 2 marks its own boxes');assert.equal(askFor(),'');
- for(const what of ['time','day','payment'])assert.match(words.ask[what],/^Choose .+\.$/);
+ for(const what of ['time','day'])assert.match(words.ask[what],/^Choose .+\.$/);
 });
 
 test('the summary follows the engine: who, when, how much, where',async()=>{
@@ -311,10 +374,10 @@ test('the summary follows the engine: who, when, how much, where',async()=>{
  assert.match(words.confirm.ack,/my details/);assert.equal(words.summary.details,'Your details');
  // the visit in one line, for the moment it is being saved
  assert.equal(visitLine(timed),'Dr. Sanjay Gupta · Monday 16 November · 6:00 pm');assert.equal(visitLine(started),'');assert.equal(visitLine(blank),'');
- // payment words appear only for a method the engine can offer
- controller.edit('payment_method','at_clinic');
- assert.equal(paymentAvailable(state().policy,'at_clinic'),true);assert.equal(paymentAvailable(state().policy,'online'),false);
+ // payment words appear only for a way the engine offers
+ assert.equal(paymentAvailable(state().policy,'direct'),true);assert.equal(paymentAvailable(state().policy,'online'),false);
  assert.equal(visitSummary({state:state(),usable,methodAvailable:true}).payment,'pay at the clinic');
+ assert.equal(visitSummary({state:{...state(),payment_method:'at_clinic'},usable,methodAvailable:true}).payment,'');
  assert.equal(visitSummary({state:state(),usable,methodAvailable:false}).payment,'');
  assert.equal(visitSummary({state:{...state(),payment_method:'online'},usable,methodAvailable:true}).payment,'pay online');
  // a change that is being held: the new doctor and day show at once, the time waits
@@ -325,19 +388,20 @@ test('the summary follows the engine: who, when, how much, where',async()=>{
  // nothing to draw from
  const none=visitSummary({state:{...state(),policy:null},usable:false});
  assert.deepEqual([none.doctor,none.day,none.time,none.fee,none.place],[null,'','','',null]);
- // the payment rows' second lines
- assert.equal(paymentNote('at_clinic',{available:true,fee:'₹800'}),'₹800 when you arrive.');assert.equal(paymentNote('at_clinic',{available:true}),'The fee when you arrive.');
- assert.equal(paymentNote('online',{available:true}),'Continue to secure payment after this step.');
- assert.equal(paymentNote('online',{available:false}),'Temporarily unavailable');assert.equal(paymentNote('at_clinic',{available:false}),'Temporarily unavailable');
+ // the payment line's second line
+ assert.equal(paymentNote('direct',{fee:'₹800'}),'₹800 when you arrive.');assert.equal(paymentNote('direct'),'The fee when you arrive.');
+ assert.equal(paymentNote('online',{fee:'₹800'}),'Continue to secure payment after this step.');
 });
 
 test('the appointment card is drawn from the engine\'s own receipt',async()=>{
  const {controller,state}=await engine({initialService:'dr-parul-gupta'});
  controller.edit('slot',state().slots.find(slot=>slot.starts_at==='2026-11-16T12:30:00.000Z'));
  controller.details('full_name','Kamla Verma');controller.details('phone','9876543210');
- controller.edit('payment_method','at_clinic');controller.acknowledge(true);
+ controller.acknowledge(true);guarded(controller);
  await controller.checkout();await tick();
  const receipt=state().receipt;
+ // booking 2.0's receipt: paid at the clinic ("direct"), with its booking number
+ assert.deepEqual([receipt.payment_method,receipt.payment_state,receipt.booking_number.length],['direct','due_to_provider',8]);
  assert.equal(receipt.appointment_state,'confirmed');assert.equal(screenFor({viewAvailable:true,state:state()}),'receipt');
  const card=appointmentCard(receipt);
  assert.deepEqual([card.state,card.tag,card.title],['confirmed','Confirmed','Your appointment is confirmed']);
@@ -345,6 +409,8 @@ test('the appointment card is drawn from the engine\'s own receipt',async()=>{
  assert.equal(card.day,'Monday 16 November');assert.equal(card.time,'6:00 pm');assert.equal(card.instant,receipt.starts_at);
  assert.deepEqual(card.place,{name:settings.location.name,address:settings.location.address,maps:settings.location.maps_url});
  assert.equal(card.pay,'₹800 · pay at the clinic');assert.equal(card.bring,addressCard.bring);
+ // a booking made before the clinic moved to booking 2.0 is still drawn
+ assert.equal(appointmentCard({...receipt,payment_method:'at_clinic'}).pay,'₹800 · pay at the clinic');
  assert.equal(receiptDoctor(receipt),'parul');assert.equal(receiptDoctor({resource_id:'x',resource_name:'Dr. Sanjay Gupta'}),'sanjay');
  assert.equal(receiptDoctor({service_name:'Dr. Parul Gupta'}),'parul');assert.equal(receiptDoctor({service_name:'Physiotherapy'}),'');
  // cancelled: nothing to pay, nothing to bring
@@ -381,13 +447,13 @@ async function keptBooking(){
  const slot=state().slots[3];
  controller.edit('slot',slot);
  controller.details('full_name','Kamla Devi Srivastava');controller.details('phone','98765 43210');controller.details('email','kamla@example.com');controller.details('notes','Takes insulin.');
- controller.edit('payment_method','at_clinic');controller.acknowledge(true);
+ controller.acknowledge(true);
  return {state:state(),slot,record:draftRecord({state:state(),chosen:true,now:NOW})};
 }
 
 test('what is kept of an unfinished booking: the choices and the four boxes of step 2, nothing else, for half an hour',async()=>{
  const {state,slot,record}=await keptBooking();
- assert.deepEqual(record,{v:1,at:NOW,chosen:true,service:'dr-parul-gupta',day:WEDNESDAY,slot:{starts_at:slot.starts_at,ends_at:slot.ends_at},payment_method:'at_clinic',
+ assert.deepEqual(record,{v:1,at:NOW,chosen:true,service:'dr-parul-gupta',day:WEDNESDAY,slot:{starts_at:slot.starts_at,ends_at:slot.ends_at},payment_method:'direct',
   details:{full_name:'Kamla Devi Srivastava',phone:'98765 43210',email:'kamla@example.com',notes:'Takes insulin.'}});
  assert.deepEqual(DRAFT_DETAILS,['full_name','phone','email','notes'],'the boxes of step 2: no more personal detail than the page already holds');
  assert.equal(state.ack,true);assert.equal(Object.hasOwn(record,'ack'),false,'the tick is never kept');
@@ -415,6 +481,8 @@ test('what is kept of an unfinished booking: the choices and the four boxes of s
   {payment_method:'cheque'},{details:null},{details:{...record.details,phone:5}},{details:{...record.details,full_name:'x'.repeat(101)}},{details:{full_name:'A'}}])
   assert.equal(broken(change),null,JSON.stringify(change).slice(0,60));
  assert.deepEqual(broken({day:'',slot:null,payment_method:''}),{...record,day:'',slot:null,payment_method:''});
+ // a record kept before the move names the way of paying as it was then: still read
+ assert.deepEqual(broken({payment_method:'at_clinic'}),{...record,payment_method:'at_clinic'});
  assert.deepEqual(parseDraft(JSON.stringify({...record,extra:'x',details:{...record.details,birth_place:'Lucknow'}}),NOW),record,'anything else in the record is left behind');
  tab.values.set(DRAFT_KEY,'{');assert.equal(loadDraft(tab.storage,NOW),null);assert.equal(tab.values.size,0,'a damaged record is removed');
  // a browser that refuses storage keeps nothing and breaks nothing
@@ -462,7 +530,7 @@ test('Back and Forward while the page stays open: the steps start again on the e
  assert.deepEqual(flowStart({mark:{step:1,depth:0},live:live({step:2,depth:1})}),{...begun,step:1,depth:0});
  assert.deepEqual(flowStart({mark:{step:3,depth:2},live:live({step:2,depth:1})}),{...begun,step:3,depth:2});
  // the booking has been sent: there are no steps to go back into. Back leaves the booking page; Forward changes nothing
- controller.edit('payment_method','at_clinic');controller.acknowledge(true);
+ controller.acknowledge(true);guarded(controller);
  await controller.checkout();await tick();
  assert.equal(state().receipt.appointment_state,'confirmed');
  assert.deepEqual(flowStart({mark:{step:2,depth:1},live:live({step:3,depth:2})}),{...begun,step:2,depth:1,go:-2});
@@ -472,7 +540,7 @@ test('Back and Forward while the page stays open: the steps start again on the e
 
 test('the kept choices are handed back to the engine one edit at a time, and only as far as it still offers them',async()=>{
  const {record}=await keptBooking();
- // after a refresh the engine starts again: its own first doctor, today, no time, no payment option
+ // after a refresh the engine starts again: its own first doctor, today, no time
  const again=await engine({initialService:'dr-sanjay-gupta'});
  const usable=()=>usablePolicy(again.state().policy);
  const handed=[];
@@ -482,9 +550,9 @@ test('the kept choices are handed back to the engine one edit at a time, and onl
   if(next.done){assert.deepEqual([next.kept,next.gone],[true,false]);break;}
   await tick();
  }
- assert.deepEqual(handed,['service','day','slot','payment_method'],'the doctor, then the day, then the time the engine offers, then the payment option');
+ assert.deepEqual(handed,['service','day','slot'],'the doctor, then the day, then the time the engine offers (the way to pay comes with the doctor)');
  const state=again.state();
- assert.deepEqual([state.service,state.day,state.slot.starts_at,state.payment_method],[record.service,record.day,record.slot.starts_at,'at_clinic']);
+ assert.deepEqual([state.service,state.day,state.slot.starts_at,state.payment_method],[record.service,record.day,record.slot.starts_at,'direct']);
  assert.equal(state.ack,false,'the tick is the visitor\'s to make again');
  assert.deepEqual(restoreNext({saved:record,state,usable:true}),{edits:[],done:true,kept:true,gone:false});
 
@@ -499,8 +567,11 @@ test('the kept choices are handed back to the engine one edit at a time, and onl
  assert.equal(restoreNext({saved:{...record,chosen:false},state,usable:true}).kept,false);
  // a doctor the clinic no longer offers online
  assert.deepEqual(restoreNext({saved:{...record,service:'dr-nobody'},state,usable:true}),{edits:[],done:true,kept:false,gone:false});
- // a day outside the booking window
+ // a day outside the booking window (the doctor's own, when the page knows it)
  assert.deepEqual(restoreNext({saved:{...record,day:'2027-03-01'},state,usable:true}),{edits:[],done:true,kept:false,gone:true});
+ const moved={...state,day:MONDAY,slot:null};
+ assert.deepEqual(restoreNext({saved:record,state:moved,usable:true,window:{first:MONDAY,last:'2026-11-17'}}),{edits:[],done:true,kept:false,gone:true});
+ assert.deepEqual(restoreNext({saved:record,state:moved,usable:true,window:{first:MONDAY,last:WEDNESDAY}}).edits,[['day',WEDNESDAY]]);
  assert.deepEqual(restoreNext({saved:{...record,day:'2026-11-01'},state,usable:true}),{edits:[],done:true,kept:false,gone:true});
  // doctor and day chosen, no time yet
  assert.deepEqual(restoreNext({saved:{...record,slot:null},state,usable:true}),{edits:[],done:true,kept:true,gone:false});
@@ -510,9 +581,9 @@ test('the kept choices are handed back to the engine one edit at a time, and onl
  assert.deepEqual(restoreNext({saved:record,state:{...state,slot:null,slotsStatus:'error',slotsFresh:false},usable:true}),{edits:[],done:true,kept:false,gone:false});
  // the time is no longer offered (someone else took it)
  assert.deepEqual(restoreNext({saved:{...record,slot:{starts_at:'2026-11-18T03:00:00.000Z',ends_at:'2026-11-18T03:20:00.000Z'}},state:{...state,slot:null},usable:true}),{edits:[],done:true,kept:false,gone:true});
- // a payment option the engine cannot offer is not handed back
- assert.deepEqual(restoreNext({saved:{...record,payment_method:'online'},state:{...state,payment_method:''},usable:true}),{edits:[],done:true,kept:true,gone:false});
- assert.deepEqual(restoreNext({saved:{...record,payment_method:''},state:{...state,payment_method:''},usable:true}),{edits:[],done:true,kept:true,gone:false});
+ // the way of paying kept in the record is never handed back: it comes with the doctor
+ assert.deepEqual(restoreNext({saved:{...record,payment_method:'online'},state,usable:true}),{edits:[],done:true,kept:true,gone:false});
+ assert.deepEqual(restoreNext({saved:{...record,payment_method:'at_clinic'},state,usable:true}),{edits:[],done:true,kept:true,gone:false});
 });
 
 test('Back and Forward move between the steps; a step that cannot be shown is never shown',()=>{
@@ -736,7 +807,7 @@ test('the package still shows its PDF action the way the page reads it',()=>{
  }
  assert.match(receipt,/className:'abs-action-error'/);
  for(const name of ['receipt-actions.mjs','booking-details-pdf.mjs']){
-  const sentence=read(name).match(/message:'(Your PDF is ready[^']*)'/);
+  const sentence=read(name).match(/(?:message:|const ready=)'(Your PDF is ready[^']*)'/);
   assert.ok(sentence,name);assert.match(sentence[1],PDF_SENTENCE);assert.equal(sentence[1],'Your PDF is ready. Use Download PDF or Open PDF.');
   assert.match(read(name),/expiry=set(?:Timer|Timeout)\((?:\(\)=>revoke\(\)|revoke),5000\)/,'the links still last five seconds at most: the reason the page presses for the visitor');
  }

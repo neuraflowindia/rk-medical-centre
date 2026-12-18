@@ -151,7 +151,6 @@
     --type-avatar: 600 var(--size-small)/var(--leading-flat) var(--font-text);
     --type-question: 500 var(--size-h3)/var(--leading-h3) var(--font-display);
     --type-count: 500 var(--size-label)/var(--leading-flat) var(--font-text);
-    --type-toggle: 600 var(--size-small)/var(--leading-flat) var(--font-text);
     --type-closing: 500 var(--size-h1)/1.08 var(--font-display);
     --type-numeral-plus: 400 calc(var(--size-numeral) / 2)/var(--leading-flat) var(--font-display);
     --type-figure-words: 500 var(--size-h2)/var(--leading-h2) var(--font-display);
@@ -236,7 +235,6 @@
     --elev-card: inset 0 0 0 1px var(--line-edge), inset 0 2px 0 -1px var(--edge-light), var(--elev-ambient);
     --elev-card-rose: inset 0 0 0 1px var(--line-edge-rose), inset 0 2px 0 -1px var(--edge-light), var(--elev-ambient-rose);
     --elev-certificate: inset 0 0 0 1px var(--line-strong), 0 2px 3px rgba(4, 22, 20, .30), 0 16px 22px -12px rgba(4, 22, 20, .50), 0 30px 46px -26px rgba(4, 22, 20, .55);
-    --elev-toggle-pressed: inset 0 0 0 1.5px var(--ink-on-deep), inset 0 2px 4px rgba(0, 0, 0, .35);
     --ring: inset 0 0 0 1.5px var(--action);
     --ring-hover: inset 0 0 0 1.5px var(--action-hover);
     --ring-quiet: inset 0 0 0 1px var(--control-border), inset 0 -1px 0 rgba(23, 60, 56, .34);
@@ -305,7 +303,7 @@
     :root { --size-h1: 64px; --size-numeral: 132px; }
   }
 
-  /* Motion is paused by the footer control, or by the device setting unless the visitor chose to play. */
+  /* Motion is still when the device asks for less (motion.mjs sets data-motion from that setting). */
   :root[data-motion="paused"] {
     --rise: 0px; --rise-card: 0px; --settle-scale: 0; --float-rise: 0px; --float-turn: 0deg; --stagger: 0ms;
     --dur-enter: 1ms; --dur-rule: 1ms; --dur-settle: 1ms; --dur-arrive: 1ms; --dur-swap: 1ms; --dur-sheet: 1ms; --dur-sheet-move: 1ms; --dur-header: 1ms; --dur-bar: 1ms; --dur-underline: 1ms; --dur-portrait: 1ms; --dur-question: 1ms; --dur-object-fade: 1ms;

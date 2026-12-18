@@ -1,36 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MOTION_KEY,ENTER_START,ENTER_END,FOLLOW_MS,LOOP_LIMIT,LOOP_WEIGHT,COUNT_MS,COUNT_SHOWN,readPreference,writePreference,motionState,soften,partRange,partProgress,followShare,
- alreadyOnScreen,chooseRunning,loopLimit,loopWeight,countValue,countTarget,toggleFace,pageTop,createMotion} from '../../src/site/motion/motion.mjs';
+import * as motionModule from '../../src/site/motion/motion.mjs';
+import {ENTER_START,ENTER_END,FOLLOW_MS,LOOP_LIMIT,LOOP_WEIGHT,COUNT_MS,COUNT_SHOWN,motionState,soften,partRange,partProgress,followShare,
+ alreadyOnScreen,chooseRunning,loopLimit,loopWeight,countValue,countTarget,pageTop,createMotion} from '../../src/site/motion/motion.mjs';
 const motionSheet=readFileSync(new URL('../../src/site/motion/motion.css',import.meta.url),'utf8');
 const tokenSheet=readFileSync(new URL('../../src/site/styles/tokens.css',import.meta.url),'utf8');
 import {createPage} from './support/mini-dom.mjs';
-import {safeStorage} from '../../src/site/lib/storage.mjs';
 
 const shell=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
-const storage=(initial={})=>{const map=new Map(Object.entries(initial));return {getItem:key=>map.has(key)?map.get(key):null,setItem:(key,value)=>map.set(key,String(value)),map};};
-const closed={getItem(){throw new Error('closed');},setItem(){throw new Error('closed');}};
-
-test('the motion choice: kept on the device, and it always wins over the device setting',()=>{
- assert.equal(MOTION_KEY,'rk-motion');
- assert.equal(readPreference(storage()),null);assert.equal(readPreference(storage({'rk-motion':'paused'})),'paused');assert.equal(readPreference(storage({'rk-motion':'on'})),'on');
- assert.equal(readPreference(storage({'rk-motion':'off'})),null,'an unknown value is no choice');assert.equal(readPreference(closed),null);assert.equal(readPreference(undefined),null);
- const kept=storage();assert.equal(writePreference(kept,'paused'),true);assert.equal(kept.map.get('rk-motion'),'paused');assert.equal(writePreference(closed,'on'),false);
- assert.throws(()=>writePreference(kept,'sometimes'),RangeError);
- assert.deepEqual([motionState(null,false),motionState(null,true),motionState('on',true),motionState('paused',false),motionState('x',true)],['on','paused','on','paused','paused']);
- assert.deepEqual(toggleFace('on',{pause:'Pause motion',play:'Play motion'}),{label:'Pause motion',icon:'pause',pressed:false});
- assert.deepEqual(toggleFace('paused',{pause:'Pause motion',play:'Play motion'}),{label:'Play motion',icon:'play',pressed:true});
+test('motion follows the device setting alone: no control, no stored choice (rule 10.9)',()=>{
+ assert.deepEqual([motionState(false),motionState(true)],['on','paused']);
+ for(const gone of ['MOTION_KEY','readPreference','writePreference','toggleFace'])assert.equal(gone in motionModule,false,gone);
+ const source=readFileSync(new URL('../../src/site/motion/motion.mjs',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/localStorage|safeStorage|rk-motion|Pause motion/,'the module keeps nothing on the device');
 });
 
-test('the shell sets the motion state before the first paint exactly as the module would',()=>{
+test('the shell sets the motion state before the first paint exactly as the module would, and reads no storage',()=>{
  const inline=/<script>(\(function\(\)\{[\s\S]*?\}\)\(\);)<\/script>/.exec(shell)[1];
- for(const stored of [null,'on','paused','off'])for(const reduced of [false,true])for(const broken of [false,true]){
+ assert.doesNotMatch(inline,/localStorage|rk-motion/);
+ for(const reduced of [false,true]){
   const attributes={},fake={documentElement:{setAttribute:(name,value)=>{attributes[name]=value;}}};
-  const local={getItem:()=>{if(broken)throw new Error('closed');return stored;}};
+  const local={getItem:()=>{throw new Error('storage is not read');}};
   new Function('document','localStorage','matchMedia','addEventListener',inline)(fake,local,()=>({matches:reduced}),()=>{});
   assert.equal(attributes['data-js'],'');
-  assert.equal(attributes['data-motion'],motionState(broken?null:readPreference({getItem:()=>stored}),reduced),JSON.stringify({stored,reduced,broken}));
+  assert.equal(attributes['data-motion'],motionState(reduced),JSON.stringify({reduced}));
  }
 });
 
@@ -76,10 +70,9 @@ test('a part\'s place on the page is measured without its own movement; a boxles
  assert.equal(pageTop({offsetTop:7,offsetHeight:0,offsetParent:null,firstElementChild:null}),7);
 });
 
-function motionPage({width=1440,reduced=false,stored=null}={}){
+function motionPage({width=1440,reduced=false}={}){
  const page=createPage({width,height:800,media:{'(prefers-reduced-motion: reduce)':reduced},
   body:'<div id="app"><p id="top" data-enter>top</p><div id="card" data-enter="card" data-enter-after="0.12">card</div><p id="low" data-enter>low</p><span id="shaft" data-ambient></span><span id="dot" data-ambient="minor"></span><span id="dot2" data-ambient="minor"></span></div>'});
- if(stored)page.window.localStorage.setItem(MOTION_KEY,stored);
  const $=id=>page.document.getElementById(id);
  $('top').offsetTop=200;$('card').offsetTop=2000;$('low').offsetTop=2400;
  for(const id of ['top','card','low'])$(id).offsetParent=page.document.body;
@@ -103,54 +96,62 @@ test('on a page: what is on screen stays put, the rest settles as it is scrolled
  motion.remeasure();abort.abort();motion.dispose();
 });
 
-test('pausing puts everything at rest and stops the loops; the choice is kept and announced',()=>{
- const {page,$,motion}=motionPage();
+test('the loops run only on screen and on a shown tab; a hidden tab holds every animation still',()=>{
+ const {page,$,motion}=motionPage(),root=page.document.documentElement;
  motion.observe($('app'));
  const [ambient]=page.observers;
  ambient.trigger([{target:$('shaft'),intersectionRatio:.5},{target:$('dot'),intersectionRatio:1},{target:$('dot2'),isIntersecting:false}]);
  assert.deepEqual(motion.running().map(node=>node.id),['shaft','dot'],'two movers on a laptop');
  page.window.innerWidth=390;page.window.dispatchEvent({type:'resize',bubbles:false});
  assert.deepEqual(motion.running().map(node=>node.id),['shaft'],'one on a phone');
- page.document.visibilityState='hidden';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});assert.deepEqual(motion.running(),[]);
- page.document.visibilityState='visible';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});assert.equal(motion.running().length,1);
- const heard=[];const stop=motion.subscribe(state=>heard.push(state));
- assert.equal(motion.toggle(),'paused');
- assert.equal(page.document.documentElement.getAttribute('data-motion'),'paused');assert.equal(page.window.localStorage.getItem(MOTION_KEY),'paused');
- assert.equal($('card').style.getPropertyValue('--p'),'');assert.deepEqual(motion.running(),[]);assert.equal(motion.allowed(),false);assert.equal(motion.state(),'paused');
- page.frames(2);page.scroll(3000);assert.equal(page.pending().frames,0,'no clock runs while paused');
- assert.equal(motion.set('on'),'on');assert.equal(motion.set('on'),'on');assert.deepEqual(heard,['paused','on']);
- stop();motion.toggle();assert.deepEqual(heard,['paused','on']);assert.throws(()=>motion.set('sometimes'),RangeError);
- motion.dispose();assert.deepEqual(motion.running(),[]);
+ ambient.trigger([{target:$('shaft'),isIntersecting:false}]);assert.deepEqual(motion.running().map(node=>node.id),['dot'],'off screen, the light stops; the dot takes the one place');
+ ambient.trigger([{target:$('shaft'),intersectionRatio:.5}]);
+ assert.equal(root.hasAttribute('data-tab-hidden'),false);
+ page.document.visibilityState='hidden';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});
+ assert.deepEqual(motion.running(),[]);assert.equal(root.getAttribute('data-tab-hidden'),'','state.css holds every animation still');
+ page.document.visibilityState='hidden';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});assert.equal(root.getAttribute('data-tab-hidden'),'');
+ page.document.visibilityState='visible';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});
+ assert.equal(motion.running().length,1);assert.equal(root.hasAttribute('data-tab-hidden'),false);
+ page.document.visibilityState='visible';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});assert.equal(root.hasAttribute('data-tab-hidden'),false);
+ for(const gone of ['set','toggle','subscribe'])assert.equal(gone in motion,false,`no way to pause motion by hand (${gone})`);
+ page.document.visibilityState='hidden';page.document.dispatchEvent({type:'visibilitychange',bubbles:false});
+ motion.dispose();assert.deepEqual(motion.running(),[]);assert.equal(root.hasAttribute('data-tab-hidden'),false,'nothing is left held');
+ // a page opened in a hidden tab starts held
+ const background=createPage({body:'<div id="app"></div>'});background.document.visibilityState='hidden';
+ const held=createMotion({documentObject:background.document,windowObject:background.window});
+ assert.equal(background.document.documentElement.getAttribute('data-tab-hidden'),'');held.dispose();
 });
 
-test('the device setting counts as paused until the visitor chooses; another tab\'s choice is followed',()=>{
+test('the device setting is followed while the page is open: asking for less puts everything at rest at once',()=>{
+ const {page,$,motion}=motionPage(),root=page.document.documentElement;
+ motion.observe($('app'));
+ const [ambient]=page.observers;
+ ambient.trigger([{target:$('shaft'),intersectionRatio:.5}]);
+ assert.equal(motion.state(),'on');assert.equal($('card').style.getPropertyValue('--p'),'0');assert.equal(motion.running().length,1);
+ page.media('(prefers-reduced-motion: reduce)').set(true);
+ assert.equal(root.getAttribute('data-motion'),'paused');assert.equal(motion.state(),'paused');assert.equal(motion.allowed(),false);
+ assert.equal($('card').style.getPropertyValue('--p'),'');assert.deepEqual(motion.running(),[]);
+ page.frames(2);page.scroll(3000);assert.equal(page.pending().frames,0,'no clock runs while the device asks for less');
+ page.media('(prefers-reduced-motion: reduce)').set(true);assert.equal(motion.state(),'paused');
+ page.media('(prefers-reduced-motion: reduce)').set(false);assert.equal(motion.state(),'on');assert.equal(root.getAttribute('data-motion'),'on');
+ assert.equal(page.window.localStorage.getItem('rk-motion'),null,'nothing is kept on the device');
+ motion.dispose();
  const reduced=motionPage({reduced:true});
  reduced.motion.observe(reduced.$('app'));
- assert.equal(reduced.motion.state(),'paused');assert.equal(reduced.$('card').style.getPropertyValue('--p'),'');
- reduced.page.media('(prefers-reduced-motion: reduce)').set(false);assert.equal(reduced.motion.state(),'on','no choice was made, so the setting is followed');
- assert.equal(reduced.page.window.localStorage.getItem(MOTION_KEY),null,'following the device is not a stored choice');
- reduced.page.window.localStorage.setItem(MOTION_KEY,'paused');reduced.page.window.dispatchEvent({type:'storage',key:MOTION_KEY,bubbles:false});assert.equal(reduced.motion.state(),'paused');
- reduced.page.media('(prefers-reduced-motion: reduce)').set(false);assert.equal(reduced.motion.state(),'paused','a choice outlives the setting');
- reduced.page.window.dispatchEvent({type:'storage',key:'something-else',bubbles:false});reduced.motion.dispose();
- const chosen=motionPage({reduced:true,stored:'on'});assert.equal(chosen.motion.state(),'on');chosen.motion.dispose();
+ assert.equal(reduced.motion.state(),'paused');assert.equal(reduced.$('card').style.getPropertyValue('--p'),'');reduced.motion.dispose();
  const bare=createPage({body:'<div id="app"><p data-enter>x</p></div>'});
  const without=createMotion({documentObject:bare.document,windowObject:bare.window,Observer:undefined,reducedQuery:undefined});
  without.observe(bare.document.getElementById('app'));assert.equal(without.state(),'on');without.dispose();
 });
 
-test('motion starts and works in a browser that refuses site storage; the choice holds for the visit',()=>{
+test('motion starts and works in a browser that refuses site storage (it never touches storage)',()=>{
  const page=createPage({body:'<div id="app"><p id="low" data-enter>low</p></div>'});
  Object.defineProperty(page.window,'localStorage',{configurable:true,get(){throw new Error('Access is denied for this document.');}});
  const motion=createMotion({documentObject:page.document,windowObject:page.window});
  motion.observe(page.document.getElementById('app'));
- assert.equal(motion.state(),'on');assert.equal(motion.toggle(),'paused');assert.equal(page.document.documentElement.getAttribute('data-motion'),'paused');
- // the device setting changes afterwards: the visitor's choice, held in memory, still wins
- page.media('(prefers-reduced-motion: reduce)').set(true);page.media('(prefers-reduced-motion: reduce)').set(false);assert.equal(motion.state(),'paused');
- page.window.dispatchEvent({type:'storage',key:null,bubbles:false});assert.equal(motion.state(),'paused');
- assert.equal(motion.toggle(),'on');motion.dispose();
- // a choice the browser could not keep is reported as not kept
- const memoryOnly=safeStorage(()=>{throw new Error('closed');});
- assert.equal(writePreference(memoryOnly,'paused'),false);assert.equal(readPreference(memoryOnly),'paused');
+ assert.equal(motion.state(),'on');assert.equal(page.document.documentElement.getAttribute('data-motion'),'on');
+ page.media('(prefers-reduced-motion: reduce)').set(true);assert.equal(motion.state(),'paused');
+ motion.dispose();
 });
 
 test('when movers compete for a view, a light outranks a floating object, and a floating object a small pulse',()=>{
@@ -210,10 +211,10 @@ test('a number counts up once as it arrives, on the clock, and ends on its own n
 });
 
 test('a counting number shows its own number whenever motion is not running',()=>{
- // paused in the middle of a count
+ // the device asks for less in the middle of a count
  const midway=countPage();midway.motion.observe(midway.$('app'));
  midway.page.scroll(1400);midway.page.frames(8);assert.notEqual(midway.$('number').textContent,'30');
- midway.motion.set('paused');assert.equal(midway.$('number').textContent,'30');midway.motion.dispose();
+ midway.page.media('(prefers-reduced-motion: reduce)').set(true);assert.equal(midway.$('number').textContent,'30');midway.motion.dispose();
  // reduced motion: it never leaves its number
  const still=countPage({reduced:true});still.motion.observe(still.$('app'));assert.equal(still.$('number').textContent,'30');still.motion.dispose();
  // the page is taken away while a number still waits at nought

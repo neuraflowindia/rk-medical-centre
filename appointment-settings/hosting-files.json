@@ -5,6 +5,8 @@
     ".python-version",
     ".vercelignore",
     "api/index.py",
+    "api/openings.py",
+    "api/public-read.py",
     "appointment-settings/business-settings.json",
     "appointment-settings/monitor.json",
     "appointment-settings/project.json",
