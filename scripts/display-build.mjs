@@ -19,7 +19,7 @@ export function buildDisplay({root,project}){
   const manifest=writeSurfaceManifest({dist,publicDirectory,project,
     publicPaths:Object.keys(pages).filter(path=>!path.startsWith('/booking')),
     bookingPaths:['/booking','/booking-details','/booking-help'],
-    backendPaths:['/studio','/studio/calendar','/enquiries-studio','/company/booking-control','/company/booking-support','/company/google-repair'],publicAssets});
+    backendPaths:['/company/google-repair'],publicAssets});
   generateModes({dist,shell:readFileSync(resolve(dist,'index.html'),'utf8'),pages:{...pages,...pageMetadata},project,manifest,brand:'R. K. Medical Centre',renderPage:renderPublicDocument});
   for(const path of manifest.booking_paths){
     const file=resolve(dist,'__booking_display/on',path.slice(1)+'.html');

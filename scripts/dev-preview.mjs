@@ -163,7 +163,7 @@ const bookingApi=['/api/booking-policy','/api/availability','/api/checkout-conte
  *   {kind:'asset',file}      a built or public file named in the build's own list
  *   {kind:'api',path}        an API address (answered by the stand-ins)
  *   {kind:'index'}           the preview's own list of pages
- *   {kind:'backend'}         staff and company screens, which the preview does not have
+ *   {kind:'backend'}         the Google permission page, which the preview does not have
  *   {kind:'missing'}         everything else, including the booking screens while OFF
  */
 export function route({pathname,booking,manifest}){
@@ -175,7 +175,7 @@ export function route({pathname,booking,manifest}){
   if(bookingApi.some(prefix=>within(path,prefix))&&booking!=='on')return {kind:'missing'};
   return {kind:'api',path};
  }
- if(manifest.backend_paths.some(prefix=>within(path,prefix))||within(path,'/company')||within(path,'/studio')||within(path,'/enquiries-studio'))return {kind:'backend'};
+ if(manifest.backend_paths.includes(path))return {kind:'backend'};
  // File names keep their capitals on disk; addresses are compared in lower case, as on the live site.
  const asset=Object.entries(manifest.assets).find(([name])=>cleanPath(name)===path);
  if(asset&&asset[1]==='booking'&&booking!=='on')return {kind:'missing'};

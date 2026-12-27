@@ -13,7 +13,7 @@ import {createFormat3Clinic} from '../dev-preview-booking.mjs';
 
 const publicPaths=['/','/treatment','/about-clinic','/meet-doctor','/dr-sanjay-gupta','/dr-parul-gupta','/contact'];
 const manifest={version:1,installation_id:'test',public_paths:publicPaths,booking_paths:['/booking','/booking-details','/booking-help'],
- backend_paths:['/studio','/studio/calendar','/enquiries-studio','/company/booking-control'],
+ backend_paths:['/company/google-repair'],
  assets:{'/assets/index-AbC1.css':'general','/assets/clinic-booking-XyZ.js':'booking','/robots.txt':'general','/clinic-assets/logo.webp':'general','/assets/gone.js':'general'}};
 const settings=readSettings();
 
@@ -92,7 +92,7 @@ test('routing: the seven pages in both states, booking screens only while ON',()
  assert.deepEqual(route({pathname:'/Meet-Doctor/',booking:'on',manifest}),{kind:'page',file:'__booking_display/on/meet-doctor.html'});
 });
 
-test('routing: files, the API, staff screens and everything else',()=>{
+test('routing: files, the API, the Google permission page and everything else',()=>{
  assert.deepEqual(route({pathname:'/assets/index-AbC1.css',booking:'off',manifest}),{kind:'asset',file:'assets/index-AbC1.css'});
  assert.deepEqual(route({pathname:'/assets/index-abc1.css',booking:'off',manifest}),{kind:'asset',file:'assets/index-AbC1.css'},'addresses are compared in lower case');
  assert.deepEqual(route({pathname:'/assets/clinic-booking-XyZ.js',booking:'on',manifest}),{kind:'asset',file:'assets/clinic-booking-XyZ.js'});
@@ -103,8 +103,10 @@ test('routing: files, the API, staff screens and everything else',()=>{
  assert.deepEqual(route({pathname:'/api/booking-policy',booking:'off',manifest}),{kind:'missing'});
  assert.deepEqual(route({pathname:'/api/availability',booking:'off',manifest}),{kind:'missing'});
  assert.deepEqual(route({pathname:'/api',booking:'on',manifest}),{kind:'api',path:'/api'});
- for(const path of ['/studio','/studio/calendar','/company/booking-control','/company/anything','/enquiries-studio/inbox'])
+ for(const path of ['/company/google-repair','/company/google-repair/'])
   assert.deepEqual(route({pathname:path,booking:'on',manifest}),{kind:'backend'},path);
+ for(const booking of ['on','off'])for(const path of ['/admin','/admin/x','/studio','/studio/calendar','/enquiries-studio/inbox','/company','/company/booking-control'])
+  assert.deepEqual(route({pathname:path,booking,manifest}),{kind:'missing'},path+': the website has no sign-in page');
  assert.deepEqual(route({pathname:'/__preview',booking:'on',manifest}),{kind:'index'});
  for(const path of ['/nope','/__booking_display/on/index.html','/__booking_display','/appointment-surface-manifest.json','/a/../treatment','/%zz'])
   assert.deepEqual(route({pathname:path,booking:'on',manifest}),{kind:'missing'},path);
@@ -271,7 +273,8 @@ test('one preview answers pages, files and the API in the chosen state',t=>{
  assert.equal(preview.respond({url:'/assets/gone.js'}).status,404,'listed but not on disk');
  assert.equal(preview.respond({url:'/assets/clinic-booking-XyZ.js',headers:remembered}).status,404);
  assert.equal(preview.respond({url:'/robots.txt'}).status,200);
- assert.equal(preview.respond({url:'/studio'}).status,503);
+ assert.equal(preview.respond({url:'/company/google-repair'}).status,503);
+ for(const url of ['/admin','/admin/','/admin/x','/studio'])assert.equal(preview.respond({url}).status,404,url);
  assert.match(text(preview.respond({url:'/__preview'})),/Preview pages/);
  assert.equal(preview.respond({url:'/nope'}).status,404);assert.equal(text(preview.respond({url:'/nope'})),'Page not found');
  assert.equal(preview.respond({method:'POST',url:'/'}).status,404);
