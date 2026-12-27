@@ -237,9 +237,9 @@ test('the doctor cards carry only what differs between the doctors',()=>{
  assert.equal(section.intro,'Both trained at King George’s Medical University, Lucknow.','"since 1992" is said once, in the first screen');
  assert.equal(section.chipPrompt,'What would you like help with?');
  assert.deepEqual(section.cards.map(card=>card.id),['sanjay','parul']);
- assert.equal(sanjay.formalLine,'Physician & Diabetology · MBBS, DGO','his degrees are the clinic\'s confirmed ones');
- assert.equal(parul.formalLine,'Obstetrics & Gynaecology · MBBS, MS','a bracket that only repeats the specialty beside it is left out');
- assert.equal(home.degreesBeside('Physician','MBBS, MD (Medicine)'),'MBBS, MD (Medicine)');assert.equal(home.degreesBeside('Medicine','MBBS, MD (Medicine)'),'MBBS, MD');
+ assert.equal(sanjay.formalLine,'Physician & Diabetology · MBBS, MD (Medicine)','his degrees are the ones on his certificates');
+ assert.equal(parul.formalLine,'Obstetrics & Gynaecology · MBBS, DGO','the diploma in gynaecology and obstetrics is hers');
+ assert.equal(home.degreesBeside('Physician','MBBS, MD (Medicine)'),'MBBS, MD (Medicine)');assert.equal(home.degreesBeside('Medicine','MBBS, MD (Medicine)'),'MBBS, MD','a bracket that only repeats the specialty beside it is left out');
  assert.equal(section.emphasis,'One family practice.');assert.ok(section.heading.endsWith(section.emphasis));
  assert.deepEqual([sanjay.photoCaption,parul.photoCaption],['In his consulting room','In her consulting room']);
  assert.equal(sanjay.specialty,doctors.sanjay.role);assert.equal(sanjay.tag,null);assert.equal(parul.tag,'KGMU gold medalist');
@@ -251,7 +251,7 @@ test('the doctor cards carry only what differs between the doctors',()=>{
  for(const card of section.cards){
   assert.ok(Object.hasOwn(clinicPhotos,card.photo));
   for(const text of strings(card)){
-   assert.doesNotMatch(text,/38164|38209|Reg\. No\./,'no registration number on a Home card');
+   assert.doesNotMatch(text,/33147|33146|Reg\. No\./,'no registration number on a Home card');
    assert.doesNotMatch(text,/1992|since/i,'no "since 1992" on a Home card');
   }
  }

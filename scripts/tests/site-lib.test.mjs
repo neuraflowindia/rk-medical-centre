@@ -8,7 +8,7 @@ test('text is escaped, and short pairs never break across lines',()=>{
  assert.equal(e('<a href="x">Tom & Jerry\'s</a>'),'&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;');
  assert.equal(text('Dr. Sanjay Gupta at R. K. Medical Centre'),'Dr.&nbsp;Sanjay Gupta at R.&nbsp;K. Medical Centre');
  assert.equal(text('10:00 am to 1:30 pm'),'10:00&nbsp;am to 1:30&nbsp;pm');
- assert.equal(text('Reg. No. 38164'),'Reg.&nbsp;No.&nbsp;38164');
+ assert.equal(text('Reg. No. 33147'),'Reg.&nbsp;No.&nbsp;33147');
  assert.equal(text('Call 94150 49410'),'Call 94150&nbsp;49410');
  assert.equal(text('families since 1992.'),'families since&nbsp;1992.');
  assert.equal(text('Ring Road <b>'),'Ring&nbsp;Road &lt;b&gt;');

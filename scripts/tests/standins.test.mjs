@@ -22,13 +22,13 @@ test('every stand-in value is exported under a clear name and carries the marker
 });
 
 test('the values are the ones agreed in the concept brief',()=>{
- assert.deepEqual(standins.doctorDegrees,{parul:'MBBS, MS (Obstetrics & Gynaecology)'},'only Dr. Parul Gupta’s degrees await confirmation');
- assert.equal(doctorFacts.sanjay.degrees,'MBBS, DGO','Dr. Sanjay Gupta’s degrees are a confirmed fact, kept with the facts');
- assert.equal(degreesOf('sanjay'),'MBBS, DGO');assert.equal(degreesOf('parul'),standins.doctorDegrees.parul);
+ assert.deepEqual(standins.doctorDegrees,{parul:'MBBS, DGO'},'only the wording of Dr. Parul Gupta’s degrees awaits confirmation');
+ assert.equal(doctorFacts.sanjay.degrees,'MBBS, MD (Medicine)','Dr. Sanjay Gupta’s degrees are the ones on his certificates, kept with the facts');
+ assert.equal(degreesOf('sanjay'),'MBBS, MD (Medicine)');assert.equal(degreesOf('parul'),standins.doctorDegrees.parul);
  assert.throws(()=>degreesOf('nobody'),RangeError);
  assert.doesNotMatch(standins.standInRegister.map(item=>item.key+item.value).join(' '),/sanjay.*MD \(Medicine\)|doctorDegrees\.sanjay/,'his degrees are not in the register');
  assert.equal(standins.registrationCouncil,'UP Medical Council');
- assert.deepEqual(standins.registrationNumbers,{sanjay:'38164',parul:'38209'});
+ assert.deepEqual(standins.registrationNumbers,{sanjay:'33147',parul:'33146'});
  assert.equal(standins.whatsappFirstMessage,'Hello, I would like to ask about an appointment.');
  assert.equal(standins.walkInAnswer,'Yes. Booked patients are seen first.');
  assert.equal(standins.paymentAnswer,'Cash or UPI at the clinic.');
@@ -50,8 +50,8 @@ test('the WhatsApp link opens the chat with the first message written',()=>{
 });
 
 test('a registration line names the council and the doctor\'s number',()=>{
- assert.equal(standins.registrationLine('sanjay'),'UP Medical Council Reg. No. 38164');
- assert.equal(standins.registrationLine('parul'),'UP Medical Council Reg. No. 38209');
+ assert.equal(standins.registrationLine('sanjay'),'UP Medical Council Reg. No. 33147');
+ assert.equal(standins.registrationLine('parul'),'UP Medical Council Reg. No. 33146');
  assert.throws(()=>standins.registrationLine('nobody'),RangeError);
 });
 

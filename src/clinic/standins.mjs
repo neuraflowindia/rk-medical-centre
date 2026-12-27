@@ -8,13 +8,14 @@
 /** The marker repeated above every value in this file. */
 export const STAND_IN_NOTE='STAND-IN — replace with the clinic\'s confirmed fact';
 
-// Dr. Sanjay Gupta's degrees are NOT a stand-in: the clinic confirmed "MBBS, DGO", and they are
-// read from model.mjs. (One of his certificates shows MD (Medicine); the clinic will confirm the
-// final wording.) Read either doctor's degrees through degreesOf() in page-content/shared.mjs.
+// Dr. Sanjay Gupta's degrees are NOT a stand-in: "MBBS, MD (Medicine)" is what his own degree
+// certificates show, and it is read from model.mjs. Read either doctor's degrees through
+// degreesOf() in page-content/shared.mjs.
 // STAND-IN — replace with the clinic's confirmed fact
-// Dr. Parul Gupta's degrees, as shown after the formal specialty.
+// Dr. Parul Gupta's degrees, as shown after the formal specialty. The DGO (the diploma in
+// gynaecology and obstetrics) is hers; she still has to approve the exact wording.
 export const doctorDegrees=Object.freeze({
- parul:'MBBS, MS (Obstetrics & Gynaecology)'
+ parul:'MBBS, DGO'
 });
 
 // STAND-IN — replace with the clinic's confirmed fact
@@ -22,10 +23,11 @@ export const doctorDegrees=Object.freeze({
 export const registrationCouncil='UP Medical Council';
 
 // STAND-IN — replace with the clinic's confirmed fact
-// Each doctor's registration number with that council.
+// Each doctor's registration number with that council, as listed in the national medical register
+// on 27 December 2026. Both doctors still have to confirm them.
 export const registrationNumbers=Object.freeze({
- sanjay:'38164',
- parul:'38209'
+ sanjay:'33147',
+ parul:'33146'
 });
 
 // STAND-IN — replace with the clinic's confirmed fact
@@ -57,7 +59,7 @@ export const observationCareSentence='A supervised room where a patient can stay
 // The parking line on the address card.
 export const parkingLine='Parking outside the clinic';
 
-/** "UP Medical Council Reg. No. 38164" for one doctor (`sanjay` or `parul`). */
+/** "UP Medical Council Reg. No. 33147" for one doctor (`sanjay` or `parul`). */
 export function registrationLine(id){
  if(!Object.hasOwn(registrationNumbers,id))throw new RangeError('Unknown doctor: '+id);
  return `${registrationCouncil} Reg. No. ${registrationNumbers[id]}`;

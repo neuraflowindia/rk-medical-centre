@@ -59,7 +59,7 @@ export function navigationCurrent(path,route){
 
 /**
  * A doctor's degrees, from wherever they are known: a confirmed fact in model.mjs
- * (Dr. Sanjay Gupta: "MBBS, DGO"), otherwise the marked stand-in (Dr. Parul Gupta).
+ * (Dr. Sanjay Gupta: "MBBS, MD (Medicine)"), otherwise the marked stand-in (Dr. Parul Gupta).
  */
 export function degreesOf(id){
  if(!Object.hasOwn(doctors,id))throw new RangeError('Unknown doctor: '+id);

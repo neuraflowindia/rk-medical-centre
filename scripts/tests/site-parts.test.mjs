@@ -218,7 +218,7 @@ test('the doctor card: chips as links with the first chosen, one answer and one 
  assert.equal(count(card,/<div class="doctor-card__answer" data-answer="[a-z-]+"/g),5);assert.equal(count(card,/data-answer="[a-z-]+" data-active/g),1);
  assert.equal(count(card,/data-object="[a-z-]+"/g),5);assert.equal(count(card,/data-object="diabetes" data-active/g),1);
  assert.match(card,/href="\/treatment#diabetes" data-chip data-chosen data-chip-id="diabetes" data-book-href="\/booking\?doctor=sanjay&amp;topic=diabetes"/);
- assert.match(card,/MBBS, DGO/);assert.doesNotMatch(card,/MD \(Medicine\)|38164|since/);
+ assert.match(card,/MBBS, MD \(Medicine\)/);assert.doesNotMatch(card,/DGO|33147|since/);
  assert.match(card,/data-card-book/);assert.match(card,/data-open-call="sanjay"/);assert.equal(count(card,/Full profile/g),2,'one in the name block, one beside the buttons; the stylesheet shows one');
  const second=doctorCard(parul,off,{order:1});
  assert.match(second,/doctor-card--rose.*data-enter-after="0\.12"/);assert.match(second,/tag tag--gold.*KGMU gold medalist/);assert.equal(count(second,/data-chip /g),4);
